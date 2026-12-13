@@ -25,6 +25,10 @@ interface SpeechFlowCanvasProps {
 }
 
 export function SpeechFlowCanvas({ nodes, currentSession, currentUserId, horizontalScroll = false, onHorizontalScrollChange, venueUrl, onVenueUrlChange, venueIframeSrc, venueUrlConfirmed, liveRecording, liveStartRef, onVenueGo, onVenueDisconnect, venueError, activeTab }: SpeechFlowCanvasProps) {
+  const [hasOpenedMiroTab, setHasOpenedMiroTab] = useState(activeTab === 'miro');
+  useEffect(() => {
+    if (activeTab === 'miro') setHasOpenedMiroTab(true);
+  }, [activeTab]);
   const venueControlSize = liveRecording ? 'h-9 text-sm' : 'h-14 text-lg';
   const groupedNodes = React.useMemo(() => {
     const groups: { [topicId: string]: FlowNodeType[] } = {};
@@ -252,15 +256,13 @@ export function SpeechFlowCanvas({ nodes, currentSession, currentUserId, horizon
         </div>
       </div>
 
-      {/* Miro tab — always in DOM, hidden when not active */}
-      <iframe
+      {(activeTab === 'miro' || hasOpenedMiroTab) && <iframe
         src={MIRO_EMBED_BASE}
         className={`flex-1 w-full ${activeTab !== 'miro' ? 'hidden' : ''}`}
         style={{ border: 'none' }}
         allow="fullscreen; clipboard-read; clipboard-write"
-        allowFullScreen
         title="Miroボード"
-      />
+      />}
 
       {/* Miro会場 tab */}
       <div className={`flex flex-col flex-1 min-h-0 ${activeTab !== 'venue' ? 'hidden' : ''}`}>
@@ -289,7 +291,6 @@ export function SpeechFlowCanvas({ nodes, currentSession, currentUserId, horizon
             className="flex-1 w-full"
             style={{ border: 'none' }}
             allow="fullscreen; clipboard-read; clipboard-write"
-            allowFullScreen
             title="Miro会場"
           />
         ) : (

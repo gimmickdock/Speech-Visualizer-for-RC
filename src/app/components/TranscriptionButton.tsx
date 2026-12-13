@@ -94,7 +94,7 @@ export function TranscriptionButton({ deepgramApiKey, onTranscript, onInterimTra
     const diffCanvas = document.createElement('canvas');
     diffCanvas.width = 64;
     diffCanvas.height = 36;
-    const diffCtx = diffCanvas.getContext('2d');
+    const diffCtx = diffCanvas.getContext('2d', { willReadFrequently: true });
 
     if (!captureCtx || !diffCtx) return;
 
