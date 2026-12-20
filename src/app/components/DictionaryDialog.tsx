@@ -1,3 +1,4 @@
+import { completionOptions, selectedTextModel } from '../utils/openaiTextModel';
 import React, { useState, useEffect, useRef, useCallback, ChangeEvent } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from './ui/dialog';
 import { Button } from './ui/button';
@@ -105,10 +106,8 @@ async function generateReading(term: string): Promise<string> {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${localApiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'gpt-4o-mini',
+        ...completionOptions(selectedTextModel(), 60),
         messages: [{ role: 'system', content: systemMsg }, { role: 'user', content: userMsg }],
-        max_tokens: 60,
-        temperature: 0,
       }),
       signal: AbortSignal.timeout(8000),
     });
@@ -120,7 +119,7 @@ async function generateReading(term: string): Promise<string> {
   const res = await fetch(READING_API, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ term }),
+    body: JSON.stringify({ term, model: selectedTextModel() }),
     signal: AbortSignal.timeout(8000),
   });
   if (!res.ok) throw new Error('reading API error');

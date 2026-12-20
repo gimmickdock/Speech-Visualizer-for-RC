@@ -1,3 +1,4 @@
+import { completionOptions, textModel } from '../../src/app/utils/openaiTextModel';
 interface Env {
   OPENAI_API_KEY?: string;
 }
@@ -90,14 +91,13 @@ export async function onRequestPost(context: { request: Request; env: Env }) {
     return Response.json({ error: 'OPENAI_API_KEY not configured' }, { status: 500 });
   }
 
-  const { inputs, textDensity } = await context.request.json() as { inputs: string[]; textDensity?: string };
+  const { inputs, textDensity, model } = await context.request.json() as { model?: string; inputs: string[]; textDensity?: string };
 
   if (!inputs || !Array.isArray(inputs) || inputs.length === 0) {
     return Response.json({ error: 'inputs array is required' }, { status: 400 });
   }
 
-  const charRange = CHAR_RANGES[textDensity ?? 'high'] ?? CHAR_RANGES.high;
-  const systemPrompt = buildSystemPrompt(charRange);
+  const systemPrompt = buildSystemPrompt(textDensity ?? 'high');
 
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
@@ -106,7 +106,7 @@ export async function onRequestPost(context: { request: Request; env: Env }) {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: 'gpt-4o',
+      ...completionOptions(textModel(model), 800),
       messages: [
         { role: 'system', content: systemPrompt },
         {
@@ -114,8 +114,6 @@ export async function onRequestPost(context: { request: Request; env: Env }) {
           content: `以下のRESeARCH Conferenceセッション内容に対して感想と質問を生成してください：\n\n${inputs.join('\n\n')}`,
         },
       ],
-      temperature: 0.7,
-      max_tokens: 800,
     }),
   });
 

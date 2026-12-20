@@ -13,7 +13,7 @@
 ### 1-2. OpenAI API設定（必須）
 1. 設定ダイアログが開いたら「OpenAI API Key」欄にAPIキーを入力します
    - OpenAI APIキーをお持ちでない場合は、[OpenAI公式サイト](https://openai.com/)で取得してください
-2. 「AI Model」は初期設定の「gpt-4o」のままで問題ありません
+2. 「AI Model」は初期設定の「gpt-6-luna」のままで問題ありません
 3. 「保存」ボタンをクリックして設定を保存します
 
 ### 1-3. 設定完了確認

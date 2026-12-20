@@ -1,3 +1,4 @@
+import { completionOptions } from '../../../utils/openaiTextModel.ts';
 import { Hono } from 'npm:hono';
 import { cors } from 'npm:hono/cors';
 import { logger } from 'npm:hono/logger';
@@ -38,7 +39,7 @@ const supabase = createClient(
 );
 
 // Helper function to generate title and summary using OpenAI API for fallback cases
-async function generateFallbackTitleAndSummary(text: string, openaiApiKey: string): Promise<{ title: string, summary: string }> {
+async function generateFallbackTitleAndSummary(text: string, openaiApiKey: string, model: string): Promise<{ title: string, summary: string }> {
   try {
     console.log('Generating fallback title and summary using OpenAI API...');
     
@@ -49,7 +50,7 @@ async function generateFallbackTitleAndSummary(text: string, openaiApiKey: strin
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'gpt-4o',
+        ...completionOptions(model, 300),
         messages: [
           {
             role: 'system',
@@ -80,8 +81,6 @@ async function generateFallbackTitleAndSummary(text: string, openaiApiKey: strin
 ${text}`
           }
         ],
-        temperature: 0.3,
-        max_tokens: 300
       })
     });
 
@@ -236,7 +235,7 @@ function extractKeywordsForTitle(summaryText: string): string {
 // Process text to speech flow nodes
 app.post('/make-server-a0d800ba/process-text', async (c) => {
   try {
-    const { text, existingNodeCount, sessionId, informationLevel = 'high', textDensity = 'high', systemPrompt } = await c.req.json();
+    const { model, text, existingNodeCount, sessionId, informationLevel = 'high', textDensity = 'high', systemPrompt } = await c.req.json();
 
     if (!text || typeof text !== 'string') {
       return c.json({ error: 'Text is required' }, 400);
@@ -264,7 +263,7 @@ app.post('/make-server-a0d800ba/process-text', async (c) => {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'gpt-4o',
+        ...completionOptions(model, 800),
         messages: [
           {
             role: 'system',
@@ -280,8 +279,6 @@ facts・insights の1項目あたり文字数上限: ${textDensityLimit}文字�
 ${text}`
           }
         ],
-        temperature: 0.2,
-        max_tokens: 800
       })
     });
 
@@ -351,7 +348,7 @@ ${text}`
         
         // Try to use OpenAI API to generate proper title and summary for fallback
         try {
-          const fallbackResult = await generateFallbackTitleAndSummary(text, openaiApiKey);
+          const fallbackResult = await generateFallbackTitleAndSummary(text, openaiApiKey, model);
           
           console.log('Successfully generated fallback using OpenAI API');
           parsedContent = {
@@ -437,7 +434,7 @@ ${text}`
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'gpt-4o',
+          ...completionOptions(model, 400),
           messages: [
             {
               role: 'system',
@@ -450,8 +447,6 @@ ${textDensityLimit}文字を1文字でも超えることは絶対に禁止です
               content: itemListText,
             }
           ],
-          temperature: 0.1,
-          max_tokens: 400,
         })
       });
 
@@ -472,7 +467,6 @@ ${textDensityLimit}文字を1文字でも超えることは絶対に禁止です
           console.log(`Re-summarized [${item.field}][${item.itemIndex}]: "${item.text}" → "${summarized}" (${summarized.length}文字)`);
         }
       });
-    }
     }
 
     // Generate nodes without positioning (CSS flexbox handles layout)
@@ -530,7 +524,7 @@ ${textDensityLimit}文字を1文字でも超えることは絶対に禁止です
 // Generate feedback (comments and questions)
 app.post('/make-server-a0d800ba/generate-feedback', async (c) => {
   try {
-    const { inputs, textDensity } = await c.req.json();
+    const { model, inputs, textDensity } = await c.req.json();
 
     if (!inputs || !Array.isArray(inputs) || inputs.length === 0) {
       return c.json({ error: 'Inputs array is required' }, 400);
@@ -561,7 +555,7 @@ app.post('/make-server-a0d800ba/generate-feedback', async (c) => {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'gpt-4o',
+        ...completionOptions(model, 800),
         messages: [
           {
             role: 'system',
@@ -627,8 +621,6 @@ RESEARCH Conferenceは、リサーチをテーマとした日本発のカンフ�
 ${allText}`
           }
         ],
-        temperature: 0.7,
-        max_tokens: 800
       })
     });
 

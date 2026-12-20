@@ -1,4 +1,4 @@
-import { TEXT_MODEL_KEY, textModel } from './utils/openaiTextModel';
+import { TEXT_MODEL_KEY, textModel, miroModel } from './utils/openaiTextModel';
 import React, { useState, useEffect, useRef } from 'react';
 import { extractMiroBoardId } from './utils/miroBoardId';
 import { LiveVisualization } from './components/LiveVisualization';
@@ -359,9 +359,9 @@ export default function App() {
 
   const [aiModel, setAiModel] = useState(() => {
     if (typeof window !== 'undefined') {
-      return localStorage.getItem('speechflow-ai-model') || 'gpt-4o';
+      return miroModel(localStorage.getItem('speechflow-ai-model'));
     }
-    return 'gpt-4o';
+    return miroModel();
   });
 
   const handleInformationLevelChange = (level: InformationLevel) => {

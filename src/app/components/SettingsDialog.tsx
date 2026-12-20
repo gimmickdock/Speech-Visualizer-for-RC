@@ -1,3 +1,4 @@
+import { availableModels, DEFAULT_MIRO_MODEL, DEFAULT_TEXT_MODEL } from '../utils/openaiTextModel';
 import React, { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from './ui/dialog';
 import { Button } from './ui/button';
@@ -51,36 +52,41 @@ export function SettingsDialog({
     setLocalDeepgramApiKey(deepgramApiKey);
   }, [openaiApiKey, nodeModel, aiModel, deepgramApiKey, miroToken]);
 
-  const checkOpenaiApiKey = async (apiKey: string) => {
-    if (!apiKey.trim()) {
-      setOpenaiStatus('invalid');
-      return;
-    }
+  const [models, setModels] = useState<string[]>([]);
+  const [reload, setReload] = useState(0);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const key = localOpenaiApiKey.trim();
+    const controller = new AbortController();
+    setModels([]);
     setOpenaiStatus('checking');
-
-    try {
-      const response = await fetch('https://api.openai.com/v1/models', {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        signal: AbortSignal.timeout(10000),
-      });
-
-      if (response.ok) {
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch(key ? 'https://api.openai.com/v1/models' : '/api/models', {
+          headers: key ? { Authorization: `Bearer ${key}` } : {},
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+        });
+        if (!response.ok) throw new Error('Model list unavailable');
+        const result = await response.json();
+        const ids: string[] = key ? availableModels(result.data) : result.models;
+        if (!Array.isArray(ids)) throw new Error('Invalid model list');
+        if (controller.signal.aborted) return;
+        setModels(ids);
         setOpenaiStatus('valid');
-        toast.success('OpenAI APIキーが有効です');
-      } else {
-        setOpenaiStatus('invalid');
-        toast.error('OpenAI APIキーが無効です');
+      } catch {
+        if (!controller.signal.aborted) setOpenaiStatus('invalid');
       }
-    } catch (error) {
-      setOpenaiStatus('invalid');
-      const isTimeout = error instanceof Error && error.name === 'TimeoutError';
-      toast.error(isTimeout ? 'OpenAI API接続タイムアウト' : 'OpenAI API接続エラー');
-    }
+    }, 450);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [isOpen, localOpenaiApiKey, reload]);
+
+  const modelOptions = (current: string) => {
+    const ids = models.length ? models : [...new Set([current, DEFAULT_TEXT_MODEL, DEFAULT_MIRO_MODEL])];
+    return <>
+      {!ids.includes(current) && <SelectItem value={current} disabled>{current}（一覧にありません）</SelectItem>}
+      {ids.map(id => <SelectItem key={id} value={id}>{id.replace(/^gpt-/, 'GPT-').replace(/-luna$/, ' Luna').replace(/-mini$/, ' mini')}</SelectItem>)}
+    </>;
   };
 
   const checkDeepgramApiKey = (apiKey: string) => {
@@ -124,7 +130,7 @@ export function SettingsDialog({
   };
 
   const handleSave = () => {
-    onOpenaiApiKeyChange(localOpenaiApiKey);
+    onOpenaiApiKeyChange(localOpenaiApiKey.trim());
     onNodeModelChange(localNodeModel);
     onAiModelChange(localAiModel);
     onDeepgramApiKeyChange(localDeepgramApiKey);
@@ -178,7 +184,7 @@ export function SettingsDialog({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => checkOpenaiApiKey(localOpenaiApiKey)}
+                  onClick={() => setReload(n => n + 1)}
                   disabled={openaiStatus === 'checking'}
                 >
                   接続確認
@@ -200,11 +206,12 @@ export function SettingsDialog({
             <Select value={localNodeModel} onValueChange={setLocalNodeModel}>
               <SelectTrigger id="node-model"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="gpt-5.4-mini">GPT-5.4 mini</SelectItem>
-                <SelectItem value="gpt-4o">GPT-4o</SelectItem>
-                <SelectItem value="gpt-4o-mini">GPT-4o mini</SelectItem>
+                {modelOptions(localNodeModel)}
               </SelectContent>
             </Select>
+            {openaiStatus === 'checking' && <p className="text-xs text-muted-foreground">モデル一覧を取得中…</p>}
+            {openaiStatus === 'invalid' && <p className="text-xs text-amber-700">一覧を取得できないため、保存済みの設定と標準候補を表示しています。接続確認で再試行できます。</p>}
+            {openaiStatus === 'valid' && !models.length && <p className="text-xs text-amber-700">対応モデルが見つかりません。標準候補の利用可否は未確認です。</p>}
           </div>
 
           <div className="space-y-2">
@@ -214,11 +221,7 @@ export function SettingsDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="gpt-5.4-mini">GPT-5.4 mini</SelectItem>
-                <SelectItem value="gpt-4o">GPT-4o</SelectItem>
-                <SelectItem value="gpt-4o-mini">GPT-4o mini</SelectItem>
-                <SelectItem value="gpt-4-turbo">GPT-4 Turbo</SelectItem>
-                <SelectItem value="gpt-3.5-turbo">GPT-3.5 Turbo</SelectItem>
+                {modelOptions(localAiModel)}
               </SelectContent>
             </Select>
           </div>

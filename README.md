@@ -39,7 +39,7 @@
 
 - **フレームワーク**: React 18 + TypeScript + Vite
 - **UI**: Tailwind CSS v4 + shadcn/ui (Radix UI)
-- **AI**: OpenAI API (デフォルト: gpt-4o)
+- **AI**: OpenAI API (デフォルト: gpt-6-luna)
 - **バックエンド / DB**: Supabase (Edge Functions + リアルタイム同期)
 - **パッケージマネージャー**: pnpm
 
@@ -78,7 +78,7 @@ pnpm build
 | 設定項目 | 説明 |
 |----------|------|
 | OpenAI API キー | テキスト解析・感想生成に使用 |
-| AI モデル | 使用するモデル（デフォルト: `gpt-4o`） |
+| AI モデル | 使用するモデル（デフォルト: `gpt-6-luna`） |
 | Supabase URL | セッション保存先エンドポイント |
 | Supabase Anon Key | Supabase 認証用の公開キー |
 

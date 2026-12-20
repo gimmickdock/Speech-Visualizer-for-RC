@@ -1,4 +1,4 @@
-import { TEXT_MODEL_KEY, textCompletionBody, textModel } from './openaiTextModel';
+import { completionOptions, selectedTextModel, textCompletionBody } from './openaiTextModel';
 import { FlowNode, Session } from '../App';
 import { buildSystemPrompt, TEXT_DENSITY_LIMITS } from './systemPrompt';
 import { loadDictionaryEntries } from '../components/DictionaryDialog';
@@ -108,7 +108,7 @@ async function callOpenAI(
   maxTokens = 1000,
   temperature = 0.2
 ): Promise<string> {
-  const model = textModel(typeof window === 'undefined' ? undefined : localStorage.getItem(TEXT_MODEL_KEY));
+  const model = selectedTextModel();
   if (localApiKey) {
     return callOpenAIDirect(messages, localApiKey, maxTokens, temperature, model);
   }
@@ -262,9 +262,7 @@ export async function analyzeVideoFrame(base64: string): Promise<string> {
     method: 'POST',
     headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: 'gpt-4o',
-      max_tokens: 250,
-      temperature: 0.1,
+      ...completionOptions(selectedTextModel(), 250),
       messages: [{
         role: 'user',
         content: [
@@ -302,9 +300,7 @@ export async function correctProperNounsFromFrame(nodes: FlowNode[], frameBase64
     method: 'POST',
     headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: 'gpt-4o',
-      max_tokens: 1000,
-      temperature: 0.1,
+      ...completionOptions(selectedTextModel(), 1000),
       messages: [{
         role: 'user',
         content: [
@@ -544,7 +540,7 @@ export async function generateFeedback(inputs: string[], textDensity?: string): 
   const response = await makeRequest('/api/generate-feedback', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ inputs, textDensity: density }),
+    body: JSON.stringify({ inputs, textDensity: density, model: selectedTextModel() }),
   });
   return response.json() as Promise<FeedbackResponse>;
 }

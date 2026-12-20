@@ -1,3 +1,4 @@
+import { completionOptions, textModel } from '../../src/app/utils/openaiTextModel';
 interface Env {
   OPENAI_API_KEY?: string;
 }
@@ -23,7 +24,7 @@ export async function onRequest(context: { request: Request; env: Env }) {
     return Response.json({ error: 'OPENAI_API_KEY not configured' }, { status: 500, headers: corsHeaders });
   }
 
-  const { term } = await request.json() as { term?: unknown };
+  const { term, model } = await request.json() as { model?: string; term?: unknown };
   if (!term || typeof term !== 'string' || !term.trim()) {
     return Response.json({ error: 'term is required' }, { status: 400, headers: corsHeaders });
   }
@@ -35,7 +36,7 @@ export async function onRequest(context: { request: Request; env: Env }) {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: 'gpt-4o-mini',
+      ...completionOptions(textModel(model), 60),
       messages: [
         {
           role: 'system',
@@ -46,8 +47,6 @@ export async function onRequest(context: { request: Request; env: Env }) {
           content: `次の用語のひらがな読みを返してください：${term.trim()}`,
         },
       ],
-      max_tokens: 60,
-      temperature: 0,
     }),
   });
 

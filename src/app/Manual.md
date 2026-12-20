@@ -94,7 +94,7 @@
 
 ### OpenAI API設定
 - **APIキー**: OpenAI APIの認証キー
-- **AIモデル**: 使用するAIモデルの選択（デフォルト: gpt-4o）
+- **AIモデル**: 使用するAIモデルの選択（デフォルト: gpt-6-luna）
 
 ### Supabase設定
 - **URL**: Supabaseプロジェクトのエンドポイント

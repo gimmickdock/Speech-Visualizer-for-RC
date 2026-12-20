@@ -142,7 +142,7 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
       const panel = { ...job.panel, elements: current.obstacles };
       const references = await loadMiroLayoutReferences().catch(() => []);
       const image = renderPanel(panel, current.board);
-      let next = await proposeBoard(openaiKey, model || 'gpt-4o', job.evidence,
+      let next = await proposeBoard(openaiKey, model, job.evidence,
         current.board, current.width, current.height, job.area, undefined, image, references, [], [], job.final);
       next = layoutSpeechFlow(next, next.topicRelations ?? [], job.area, panel.elements);
       const blocked = (board: Board) => board.arrows.filter(arrow => !routeArrow(board, arrow, panel.elements));
@@ -151,7 +151,7 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
       const firstBlocked = blocked(next);
       const firstMisplaced = misplaced(next);
       if (firstBlocked.length || firstMisplaced.length) {
-        const repaired = await proposeBoard(openaiKey, model || 'gpt-4o', job.evidence,
+        const repaired = await proposeBoard(openaiKey, model, job.evidence,
           next, current.width, current.height, job.area, undefined, renderPanel(panel, next), references, firstBlocked, firstMisplaced, job.final)
           .catch(() => undefined);
         const clearCount = (board: Board) => board.arrows.length - blocked(board).length;
@@ -241,7 +241,7 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
       const boundary = nextTitle ? pending.findIndex(item => item.at >= nextTitle.at) : -1;
       const batch = boundary > 0 ? pending.slice(0, boundary) : pending;
       const panelImages = candidates.map(panel => renderPanel(panel));
-      const match = await identifyFrame(openaiKey, model || 'gpt-4o', [...context, ...batch], panelImages, context.length, miro?.frameTitle,
+      const match = await identifyFrame(openaiKey, model, [...context, ...batch], panelImages, context.length, miro?.frameTitle,
         headings, activeTitle?.title);
       if (match.skip) {
         processed.current = cursor + match.skip;
@@ -396,7 +396,7 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
       reading = true;
       const frames = titleFrames.current.splice(0, 4);
       try {
-        const found = await readPlayerTitles(openaiKey, model || 'gpt-4o', frames);
+        const found = await readPlayerTitles(openaiKey, model, frames);
         if (!cancelled) {
           titles.current.push(...found);
           titleScannedThrough.current = frames[frames.length - 1].at;
