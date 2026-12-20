@@ -1,3 +1,4 @@
+import { reportError } from '../utils/reportError';
 import React, { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog';
 import { Button } from './ui/button';
@@ -40,7 +41,7 @@ export function LogViewer({ isOpen, onClose }: LogViewerProps) {
       setSessions(prev => prev.filter(s => s.id !== sessionId));
       toast.success('ログを削除しました');
     } catch {
-      toast.error('削除に失敗しました');
+      reportError('削除に失敗しました');
     }
   };
 

@@ -1,3 +1,4 @@
+import { isMiroBoardId } from '../../src/app/utils/miroBoardId';
 import { createMiroHandler } from '../../dev/miro-live-handler';
 
 export async function onRequest({ request }: { request: Request }) {
@@ -10,6 +11,21 @@ export async function onRequest({ request }: { request: Request }) {
     return Response.json({ error: '設定画面に Miro のアクセストークンを入力してください。' }, { status: 401 });
   }
   if (request.method !== 'POST') return new Response(null, { status: 405 });
+  const query = new URL(request.url).searchParams;
+  if (query.get('mode') === 'check') {
+    const id = query.get('boardId') ?? '';
+    if (!isMiroBoardId(id)) return Response.json({ ok: false }, { status: 400 });
+    try {
+      const result = await fetch(`https://api.miro.com/v2/boards/${encodeURIComponent(id)}/items?limit=10`, {
+        headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000), redirect: 'error',
+      });
+      const valid = result.ok && Array.isArray(((await result.json()) as { data?: unknown }).data);
+      return Response.json({ ok: valid }, { status: valid ? 200 : result.ok ? 502 : result.status,
+        headers: { 'Cache-Control': 'no-store' } });
+    } catch (error) {
+      return Response.json({ ok: false }, { status: (error as Error).name === 'TimeoutError' ? 504 : 502 });
+    }
+  }
   const body = await request.text();
   if (body.length > 96000) return new Response(null, { status: 413 });
   try {

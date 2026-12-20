@@ -1,3 +1,4 @@
+import { reportError } from '../utils/reportError';
 import React, { useState, useRef, useEffect } from 'react';
 import { Button } from './ui/button';
 import { Mic, StopCircle } from 'lucide-react';
@@ -13,7 +14,8 @@ interface TranscriptionButtonProps {
   frameIntervalMs?: number;
   startLabel?: string;
   startDisabled?: boolean;
-  beforeStart?: () => boolean;
+  beforeStart?: () => boolean | Promise<boolean>;
+  checkKey?: object;
   onError?: (message: string) => void;
   onRecordingChange?: (active: boolean) => void;
 }
@@ -30,7 +32,7 @@ function computeFrameDiff(prev: ImageData, curr: ImageData): number {
   return total / (prev.data.length / 4);
 }
 
-export function TranscriptionButton({ deepgramApiKey, onTranscript, onInterimTranscript, onNewFrame, onTitleFrame, frameIntervalMs = 10000, startLabel = '自動書き起こし', onRecordingChange, startDisabled, beforeStart, onError }: TranscriptionButtonProps) {
+export function TranscriptionButton({ deepgramApiKey, onTranscript, onInterimTranscript, onNewFrame, onTitleFrame, frameIntervalMs = 10000, startLabel = '自動書き起こし', onRecordingChange, startDisabled, beforeStart, checkKey, onError }: TranscriptionButtonProps) {
   const [isRecording, setIsRecording] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -144,10 +146,36 @@ export function TranscriptionButton({ deepgramApiKey, onTranscript, onInterimTra
     frameIntervalRef.current = setInterval(captureFrame, frameIntervalMs);
   };
 
+  const [checking, setChecking] = useState(false);
+  const [ready, setReady] = useState(false);
+  const verifiedUntil = useRef(0);
+  const version = useRef(0);
+  useEffect(() => {
+    verifiedUntil.current = 0;
+    setReady(false);
+    return () => { version.current++; };
+  }, [checkKey, deepgramApiKey, startDisabled]);
+
   const startTranscription = async () => {
-    if (beforeStart && !beforeStart()) return;
+    if (checking) return;
+    const current = version.current;
+    if (beforeStart && Date.now() >= verifiedUntil.current) {
+      setChecking(true);
+      try {
+        if (!await beforeStart() || current !== version.current) return;
+        // A slow network request can consume transient screen-share activation.
+        if (navigator.userActivation && !navigator.userActivation.isActive) {
+          verifiedUntil.current = Date.now() + 30000;
+          setReady(true);
+          toast.info('接続を確認しました。「画面共有に進む」を押してください。');
+          return;
+        }
+      } finally { setChecking(false); }
+    }
+    verifiedUntil.current = 0;
+    setReady(false);
     if (!deepgramApiKey) {
-      toast.error('設定からDeepgram APIキーを入力してください');
+      reportError('設定からDeepgram APIキーを入力してください');
       return;
     }
 
@@ -161,7 +189,7 @@ export function TranscriptionButton({ deepgramApiKey, onTranscript, onInterimTra
       if (audioTracks.length === 0) {
         stream.getTracks().forEach(t => t.stop());
         onError?.('YouTube の音声が共有されていません。');
-        toast.error('音声が取得できませんでした。画面共有ダイアログで「タブの音声を共有」を有効にしてください。');
+        reportError('音声が取得できませんでした。画面共有ダイアログで「タブの音声を共有」を有効にしてください。');
         return;
       }
 
@@ -225,12 +253,13 @@ export function TranscriptionButton({ deepgramApiKey, onTranscript, onInterimTra
 
       ws.onerror = () => {
         onError?.('文字起こしサービスへの接続に失敗しました。');
-        toast.error('Deepgram接続エラーが発生しました');
+        reportError('Deepgram接続エラーが発生しました');
         stopTranscription(true);
       };
 
       ws.onclose = () => {
         if (wsRef.current === ws) {
+          reportError('文字起こしサービスとの接続が終了しました。');
           onError?.('文字起こしサービスとの接続が終了しました。');
           stopTranscription(true);
         }
@@ -241,8 +270,11 @@ export function TranscriptionButton({ deepgramApiKey, onTranscript, onInterimTra
       });
     } catch (err) {
       const error = err as Error;
-      if (error.name !== 'NotAllowedError') {
-        toast.error(`書き起こし開始に失敗しました: ${error.message}`);
+      if (streamRef.current) stopTranscription(true);
+      if (error.name === 'NotAllowedError') {
+        reportError('画面共有が許可されなかったため開始できませんでした。');
+      } else {
+        reportError(`書き起こし開始に失敗しました: ${error.name}`);
       }
     }
   };
@@ -250,7 +282,7 @@ export function TranscriptionButton({ deepgramApiKey, onTranscript, onInterimTra
   return (
     <Button
       size="default"
-      disabled={!isRecording && startDisabled}
+      disabled={checking || (!isRecording && startDisabled)}
       onClick={isRecording ? () => stopTranscription() : startTranscription}
       className={isRecording
         ? 'bg-red-500 hover:bg-red-600 text-white gap-1.5'
@@ -259,7 +291,7 @@ export function TranscriptionButton({ deepgramApiKey, onTranscript, onInterimTra
     >
       {isRecording
         ? <><StopCircle className="w-4 h-4" />停止</>
-        : <><Mic className="w-4 h-4" />{startLabel}</>
+        : <><Mic className="w-4 h-4" />{checking ? '接続確認中…' : ready ? '画面共有に進む' : startLabel}</>
       }
     </Button>
   );

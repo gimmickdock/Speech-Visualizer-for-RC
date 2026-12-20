@@ -1,3 +1,4 @@
+import { reportError } from '../utils/reportError';
 import { availableModels, modelChoices, recommendedModel, DEFAULT_MIRO_MODEL, DEFAULT_TEXT_MODEL } from '../utils/openaiTextModel';
 import React, { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from './ui/dialog';
@@ -79,7 +80,10 @@ export function SettingsDialog({
         if (miro) setLocalAiModel(value => value === DEFAULT_MIRO_MODEL ? miro : value);
         setOpenaiStatus('valid');
       } catch {
-        if (!controller.signal.aborted) setOpenaiStatus('invalid');
+        if (!controller.signal.aborted) {
+          setOpenaiStatus('invalid');
+          if (key || reload) reportError('OpenAI のモデル一覧を取得できませんでした。', true);
+        }
       }
     }, 450);
     return () => { clearTimeout(timer); controller.abort(); };
@@ -110,14 +114,14 @@ export function SettingsDialog({
       );
     } catch {
       setDeepgramStatus('invalid');
-      toast.error('Deepgram APIキーが無効です');
+      reportError('Deepgram APIキーが無効です');
       return;
     }
 
     const timer = setTimeout(() => {
       ws.close();
       setDeepgramStatus('invalid');
-      toast.error('Deepgram API接続エラー');
+      reportError('Deepgram API接続エラー');
     }, 5000);
 
     ws.onopen = () => {
@@ -130,18 +134,20 @@ export function SettingsDialog({
     ws.onerror = () => {
       clearTimeout(timer);
       setDeepgramStatus('invalid');
-      toast.error('Deepgram APIキーが無効です');
+      reportError('Deepgram APIキーが無効です');
     };
   };
 
   const handleSave = () => {
-    onOpenaiApiKeyChange(localOpenaiApiKey.trim());
-    onNodeModelChange(localNodeModel);
-    onAiModelChange(localAiModel);
-    onDeepgramApiKeyChange(localDeepgramApiKey);
-    onMiroTokenChange(localMiroToken.trim());
-    setIsOpen(false);
-    toast.success('設定を保存しました');
+    try {
+      onOpenaiApiKeyChange(localOpenaiApiKey.trim());
+      onNodeModelChange(localNodeModel);
+      onAiModelChange(localAiModel);
+      onDeepgramApiKeyChange(localDeepgramApiKey);
+      onMiroTokenChange(localMiroToken.trim());
+      setIsOpen(false);
+      toast.success('設定を保存しました');
+    } catch { reportError('ブラウザへの設定の保存に失敗しました。'); }
   };
 
   const handleCancel = () => {
@@ -261,7 +267,7 @@ export function SettingsDialog({
             <Label htmlFor="miro-token">Miro アクセストークン</Label>
             <Input id="miro-token" type="password" value={localMiroToken} autoComplete="off"
               onChange={event => setLocalMiroToken(event.target.value)} />
-            <p className="text-xs text-muted-foreground">自動Miro描画に使用します。このタブを閉じるまで保持されます。</p>
+            <p className="text-xs text-muted-foreground">自動Miro描画に使用します。このブラウザに保存されます。共有端末では使用後に空欄にして保存してください。</p>
           </div>}
 
           <div className="flex justify-end gap-2 pt-4 border-t">

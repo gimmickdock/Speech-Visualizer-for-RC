@@ -1,3 +1,4 @@
+import { reportError } from '../utils/reportError';
 import React from 'react';
 import { MessageCircle, HelpCircle, MoreHorizontal, Loader2 } from 'lucide-react';
 import { toast } from 'sonner@2.0.3';
@@ -50,12 +51,12 @@ export function FeedbackGenerator({
           toast.success('クリップボードにコピーしました');
           return true;
         } else {
-          toast.error('コピーに失敗しました');
+          reportError('コピーに失敗しました');
           return false;
         }
       } catch (error) {
         console.error('Fallback copy failed:', error);
-        toast.error('コピーに失敗しました');
+        reportError('コピーに失敗しました');
         return false;
       }
     };

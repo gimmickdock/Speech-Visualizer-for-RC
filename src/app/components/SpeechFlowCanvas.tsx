@@ -1,3 +1,4 @@
+import { reportError } from '../utils/reportError';
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { FlowNode as FlowNodeType, Session } from '../App';
 import { Button } from './ui/button';
@@ -69,12 +70,12 @@ export function SpeechFlowCanvas({ nodes, currentSession, currentUserId, horizon
           toast.success('クリップボードにコピーしました');
           return true;
         } else {
-          toast.error('コピーに失敗しました');
+          reportError('コピーに失敗しました');
           return false;
         }
       } catch (error) {
         console.error('Fallback copy failed:', error);
-        toast.error('コピーに失敗しました');
+        reportError('コピーに失敗しました');
         return false;
       }
     };

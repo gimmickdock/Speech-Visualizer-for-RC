@@ -1,3 +1,4 @@
+import { reportError } from '../utils/reportError';
 import { contains, overlaps, type Panel, type Rect } from '../../../dev/miro-panels';
 import { loadMiroLayoutReferences } from '../utils/miroLayoutReferences';
 import { layoutSpeechFlow } from '../utils/miroFlowLayout';
@@ -34,7 +35,7 @@ function createMiroClient(token: string) {
     });
     const data = await response.json();
     if (data.tracking) tracking.set(key, data.tracking);
-    if (!response.ok) throw Error(data.error || 'Miro への接続に失敗しました。');
+    if (!response.ok) throw Error(`Miro (${response.status}) ${data.error || '接続に失敗しました。'}`);
     return data;
   }
   return {
@@ -76,6 +77,7 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
   const continueImmediately = useRef(false);
   const areas = useRef(new Map<string, Rect>());
   const [autoMiro, setAutoMiro] = useState(true);
+  const checkKey = useMemo(() => ({}), [autoMiro, venueBoardId, miroToken, openaiKey, sessionId, canStart]);
   const [recording, setRecording] = useState(false);
   const recordingMode = useRef(false);
   const [received, setReceived] = useState(0);
@@ -201,6 +203,7 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const retry = retryEdit(job);
+      reportError('盤面の再整理に失敗しました。' + message, true);
       setEditorStatus(`${retry ? '整理を再試行予定' : '整理を保留'}｜${job.title}（${message}）`);
     } finally {
       editorRunning.current.delete(key);
@@ -354,6 +357,7 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
       onLiveTranscript({ consumed: count - cursor });
       setStatus(`Miro に投稿済み｜${match.title}（カード ${applied.board.cards.length} 枚）`);
     } catch (error) {
+      reportError('ライブ可視化の更新に失敗しました。' + (error instanceof Error ? error.message : String(error)), true);
       setStatus(error instanceof Error ? error.message : String(error));
       if (finishing) finalizePreviousEdit();
       setFinishing(false);
@@ -401,7 +405,8 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
           titles.current.push(...found);
           titleScannedThrough.current = frames[frames.length - 1].at;
         }
-      } catch {
+      } catch (error) {
+        if (!cancelled) reportError("発表タイトルの取得に失敗しました。" + String(error), true);
         if (!cancelled) titleFrames.current.unshift(...frames.slice(-1));
       } finally {
         reading = false;
@@ -419,7 +424,8 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
       try {
         await post();
         setDeferredCount(value => value - 1);
-      } catch {
+      } catch (error) {
+        reportError("保留中の投稿に失敗しました。" + String(error), true);
         deferredPosts.current.push(post);
       } finally {
         retrying = false;
@@ -471,19 +477,33 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
       </label>
       {startTarget && createPortal(<TranscriptionButton frameIntervalMs={autoMiro ? 2000 : 10000} deepgramApiKey={deepgramKey}
         startLabel="ライブ可視化を開始"
-        beforeStart={() => {
-          if (!venueBoardId) {
-            setStatus('Connect で Miro の URL を確定してください。');
-            return false;
+        beforeStart={async () => {
+          if (!venueBoardId) { reportError('Miro ボードの URL が未確定です。'); return false; }
+          if (autoMiro && !canStart) { reportError('自分のセッションを選ぶか、新規セッションを作成してください。'); return false; }
+          if (autoMiro && !import.meta.env.DEV) {
+            if (!miroToken) { reportError('Miro アクセストークンが未登録のため、ライブ可視化を開始できません。'); return false; }
+            if (!/^[!-~]+$/.test(miroToken)) { reportError('Miro トークンの形式が不正です。空白や全角文字を除いてください。'); return false; }
+            try {
+              const query = new URLSearchParams({ mode: 'check', boardId: venueBoardId });
+              const response = await fetch(`/api/rehearsal-miro?${query}`, {
+                method: 'POST', headers: { Authorization: `Bearer ${miroToken}` },
+                signal: AbortSignal.timeout(10000),
+              });
+              if (!response.ok || !(await response.json()).ok) {
+                reportError(`Miro ボードを読み取れませんでした（${response.status}）。${response.status === 504 ? 'タイムアウトしました。' : ''}`);
+                return false;
+              }
+            } catch (error) {
+              reportError((error as Error).name === 'TimeoutError' ? 'Miro 接続がタイムアウトしました。' : 'Miro の接続確認に失敗しました。');
+              return false;
+            }
           }
-          if (autoMiro && !import.meta.env.DEV && !miroToken) {
-            setStatus('設定で Miro のアクセストークンを登録してください。');
-            return false;
-          }
-          liveBoard.current = autoMiro ? venueBoardId ?? undefined : undefined;
+          if (autoMiro && !openaiKey) { reportError('OpenAI APIキーが未登録です。'); return false; }
+          liveBoard.current = autoMiro ? venueBoardId : undefined;
           return true;
         }}
-        startDisabled={busy || finishing || !venueBoardId || (autoMiro && !canStart)}
+        checkKey={checkKey}
+        startDisabled={busy || finishing}
         onRecordingChange={active => {
           setRecording(active);
           onRecordingState(active);

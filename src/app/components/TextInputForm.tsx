@@ -1,3 +1,4 @@
+import { reportError } from '../utils/reportError';
 import React, { useState, useRef, useEffect } from 'react';
 import { Button } from './ui/button';
 import { Textarea } from './ui/textarea';
@@ -152,7 +153,7 @@ export function TextInputForm({
         if (window.prompt) {
           window.prompt('以下のテキストをコピーしてください:', text);
         } else {
-          toast.error('コピーに失敗しました。手動でテキストを選択してコピーしてください。');
+          reportError('コピーに失敗しました。手動でテキストを選択してコピーしてください。');
         }
       } finally {
         document.body.removeChild(textArea);
@@ -160,7 +161,7 @@ export function TextInputForm({
       
     } catch (err) {
       console.error('Copy operation failed:', err);
-      toast.error('コピーに失敗しました');
+      reportError('コピーに失敗しました');
     }
   };
 

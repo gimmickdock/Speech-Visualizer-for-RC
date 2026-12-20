@@ -1,3 +1,4 @@
+import { ErrorDialog } from './app/components/ErrorDialog';
 
   import React from "react";
   import { createRoot } from "react-dom/client";
@@ -21,7 +22,7 @@
           <div style={{ padding: 32, fontFamily: 'sans-serif' }}>
             <h2 style={{ marginBottom: 8 }}>エラーが発生しました</h2>
             <p style={{ color: '#666', marginBottom: 16, fontSize: 14 }}>
-              {this.state.error.message}
+              画面の描画中に予期しない問題が発生しました。再読み込みしてください。
             </p>
             <button
               onClick={() => window.location.reload()}
@@ -37,8 +38,11 @@
   }
 
   createRoot(document.getElementById("root")!).render(
+    <>
+    <ErrorDialog />
     <AppErrorBoundary>
       <App />
     </AppErrorBoundary>
+    </>
   );
   

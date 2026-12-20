@@ -1,3 +1,5 @@
+import { readMiroToken, saveMiroToken } from './utils/miroToken';
+import { reportError } from './utils/reportError';
 import { TEXT_MODEL_KEY, textModel, miroModel } from './utils/openaiTextModel';
 import React, { useState, useEffect, useRef } from 'react';
 import { extractMiroBoardId } from './utils/miroBoardId';
@@ -245,7 +247,7 @@ async function syncNodesToMiro(nodes: FlowNode[], boardId: string, shapeHistory:
     }
   }
 
-  if (firstError) { toast.error(`${label}エラー: ${firstError}`); return { success: false }; }
+  if (firstError) { reportError(`${label}エラー: ${firstError}`); return { success: false }; }
   toast.success(`${label}に追加しました`);
   return { success: true, lastShapeId: newLastShapeId };
 }
@@ -345,7 +347,13 @@ export default function App() {
     return '';
   });
 
-  const [miroToken, setMiroToken] = useState(() => sessionStorage.getItem('speechflow-miro-token') ?? '');
+  const [miroToken, setMiroToken] = useState(readMiroToken);
+  useEffect(() => {
+    if (!miroToken) return;
+    try {
+      if (sessionStorage.getItem('speechflow-miro-token')) saveMiroToken(miroToken);
+    } catch { reportError('ブラウザへのトークン保存に失敗しました。'); }
+  }, [miroToken]);
   const [deepgramApiKey, setDeepgramApiKey] = useState(() => {
     if (typeof window !== 'undefined') {
       return localStorage.getItem('speechflow-deepgram-key') || '';
@@ -438,6 +446,7 @@ export default function App() {
       }));
       localStorage.setItem('speechflow-local-sessions', JSON.stringify(serializable));
     } catch (error) {
+      reportError('ブラウザへのセッション保存に失敗しました。', true);
       console.warn('Failed to save sessions to local storage:', error);
     }
   };
@@ -461,7 +470,7 @@ export default function App() {
   const saveToServer = (session: Session) => {
     if (serverError) return;
     api.saveSession(session).catch((err: any) => {
-      console.warn('Server save failed:', err);
+      reportError('セッションをサーバーに保存できませんでした。', true);
       setServerError(true);
     });
   };
@@ -496,7 +505,7 @@ export default function App() {
       saveToServer(newSession);
       toast.success('新しいセッションを作成しました');
     } catch (error) {
-      toast.error('セッション作成中にエラーが発生しました');
+      reportError('セッション作成中にエラーが発生しました');
     } finally {
       setIsCreatingSession(false);
     }
@@ -532,10 +541,15 @@ export default function App() {
       })
       .catch(() => {
         setServerError(true);
+        reportError('セッションをサーバーから読み込めないため、ブラウザのデータを使用します。', true);
         applySessionsOrCreate(loadSessionsFromLocal());
       })
       .finally(() => setIsLoadingSessions(false));
   }, []);
+
+  useEffect(() => {
+    if (venueError) reportError('Miro ボードを開けません。' + venueError);
+  }, [venueError]);
 
   const handleVenueGo = async (url: string) => {
     setVenueError('');
@@ -546,7 +560,7 @@ export default function App() {
       setVenueIframeSrc(`https://miro.com/app/live-embed/${boardId}/`);
       return;
     }
-    if (!url.startsWith('http')) return;
+    if (!url.startsWith('http')) { reportError('Miro の URL が正しくありません。'); return; }
     try {
       const res = await fetch('/api/find-miro-iframe', {
         method: 'POST',
@@ -599,7 +613,7 @@ export default function App() {
       return nodes.filter(node => node.type !== 'insight' || node.content !== '追加の分析が必要です');
     } catch (error) {
       if (!(error instanceof Error) || !error.message.toLowerCase().includes('rate limit')) throw error;
-      toast.error('OpenAI APIのレート制限に達しました。しばらくしてから再試行してください。');
+      reportError('OpenAI APIのレート制限に達しました。しばらくしてから再試行してください。');
       return api.generateFallbackNodes(text, topicCount);
     }
   };
@@ -627,7 +641,7 @@ export default function App() {
         newNodes = await generateFlowNodes(text, activeSession, informationLevel, pendingVisualContext ?? undefined);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        toast.error(message === 'API_KEY_UNAVAILABLE' ? 'APIキーを設定してください' : `処理中にエラーが発生しました: ${message}`);
+        reportError(message === 'API_KEY_UNAVAILABLE' ? 'APIキーを設定してください' : `処理中にエラーが発生しました: ${message}`);
         return;
       }
 
@@ -672,7 +686,7 @@ export default function App() {
         if (success && lastShapeId) {
           miroShapeHistoryRef.current = [lastShapeId, ...miroShapeHistoryRef.current].slice(0, 50);
         }
-      }).catch(e => toast.error('Miroエラー(main): ' + String(e)));
+      }).catch(e => reportError('Miroエラー(main): ' + String(e)));
 
       // Miro会場ボードにも追加（有効な場合）
       if (venueEnabled) {
@@ -682,11 +696,11 @@ export default function App() {
             if (success && lastShapeId) {
               venueShapeHistoryRef.current = [lastShapeId, ...venueShapeHistoryRef.current].slice(0, 50);
             }
-          }).catch(e => toast.error('Miroエラー(venue): ' + String(e)));
+          }).catch(e => reportError('Miroエラー(venue): ' + String(e)));
         }
       }
     } catch (error) {
-      toast.error('処理中にエラーが発生しました: ' + (error instanceof Error ? error.message : 'Unknown error'));
+      reportError('処理中にエラーが発生しました: ' + (error instanceof Error ? error.message : 'Unknown error'));
     } finally {
       setIsProcessing(false);
     }
@@ -706,7 +720,7 @@ export default function App() {
     }
 
     if (!currentSession) {
-      toast.error('セッションが見つかりません。ページを再読み込みしてください。');
+      reportError('セッションが見つかりません。ページを再読み込みしてください。');
       return;
     }
 
@@ -720,15 +734,15 @@ export default function App() {
       } catch (apiError) {
         const errorMessage = (apiError instanceof Error ? apiError.message : 'Unknown error').toLowerCase();
         generatedFeedback = api.generateFallbackFeedback(inputHistory);
-        if (errorMessage.includes('openai') || errorMessage.includes('api key') || errorMessage.includes('rate limit')) {
-          toast.error('OpenAI APIに接続できません。基本的な感想・質問を表示します。');
-        }
+        reportError('OpenAI の感想・質問生成に失敗したため、基本的な候補を表示します。' + errorMessage);
+        setFeedback(generatedFeedback);
+        return;
       }
 
       setFeedback(generatedFeedback);
       toast.success(`感想${generatedFeedback.comments.length}件と質問${generatedFeedback.questions.length}件を生成しました`);
     } catch (error) {
-      toast.error('感想・質問生成中にエラーが発生しました: ' + (error instanceof Error ? error.message : 'Unknown error'));
+      reportError('感想・質問生成中にエラーが発生しました: ' + (error instanceof Error ? error.message : 'Unknown error'));
     } finally {
       setIsGeneratingFeedback(false);
     }
@@ -737,12 +751,12 @@ export default function App() {
   const deleteSession = async (sessionId: string) => {
     const sessionToDelete = sessions.find(s => s.id === sessionId);
     if (!sessionToDelete) {
-      toast.error('セッションが見つかりません');
+      reportError('セッションが見つかりません');
       return;
     }
 
     if (sessionToDelete.createdBy !== currentUserId) {
-      toast.error('このセッションを削除する権限がありません');
+      reportError('このセッションを削除する権限がありません');
       return;
     }
 
@@ -761,13 +775,13 @@ export default function App() {
     setSessions(updatedSessions);
     saveSessionsToLocal(updatedSessions);
     setFeedback({ comments: [], questions: [] });
-    api.deleteSession(sessionId).catch(err => console.warn('Server delete failed:', err));
+    api.deleteSession(sessionId).catch(() => reportError('サーバーのセッションを削除できませんでした。', true));
     toast.success('セッションを削除しました');
   };
 
   const bulkDeleteSessions = async (sessionIds: string[]) => {
     if (sessionIds.length === 0) {
-      toast.error('削除するセッションが選択されていません');
+      reportError('削除するセッションが選択されていません');
       return;
     }
 
@@ -791,7 +805,7 @@ export default function App() {
     setSessions(updatedSessions);
     saveSessionsToLocal(updatedSessions);
     setFeedback({ comments: [], questions: [] });
-    sessionIds.forEach(id => api.deleteSession(id).catch(err => console.warn('Server delete failed:', err)));
+    sessionIds.forEach(id => api.deleteSession(id).catch(() => reportError('サーバーのセッションを削除できませんでした。', true)));
     toast.success(`${sessionIds.length}件のセッションを削除しました`);
   };
 
@@ -911,9 +925,8 @@ export default function App() {
               onAiModelChange={handleAiModelChange}
               miroToken={miroToken}
               onMiroTokenChange={token => {
+                saveMiroToken(token);
                 setMiroToken(token);
-                if (token) sessionStorage.setItem('speechflow-miro-token', token);
-                else sessionStorage.removeItem('speechflow-miro-token');
               }}
               deepgramApiKey={deepgramApiKey}
               onDeepgramApiKeyChange={handleDeepgramApiKeyChange}

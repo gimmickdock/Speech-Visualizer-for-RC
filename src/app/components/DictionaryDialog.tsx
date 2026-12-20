@@ -1,3 +1,4 @@
+import { reportError } from '../utils/reportError';
 import { completionOptions, selectedTextModel } from '../utils/openaiTextModel';
 import React, { useState, useEffect, useRef, useCallback, ChangeEvent } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from './ui/dialog';
@@ -247,7 +248,7 @@ export function DictionaryDialog({ open, onClose }: Props) {
           e.id === id && !e.reading.trim() ? { ...e, reading } : e,
         ));
       }
-    } catch { /* silently fail */ } finally {
+    } catch { reportError("読み仮名の生成に失敗しました。手動でも入力できます。"); } finally {
       setGeneratingIds(prev => {
         const next = new Set(prev);
         next.delete(id);
@@ -301,7 +302,7 @@ export function DictionaryDialog({ open, onClose }: Props) {
     const ok = await saveEntriesToServer(stored);
     setSaving(false);
     isSavingRef.current = false;
-    if (!ok) { setSaveError(true); return; }
+    if (!ok) { reportError("用語辞書をサーバーに保存できませんでした。"); setSaveError(true); return; }
     onClose();
   };
 
