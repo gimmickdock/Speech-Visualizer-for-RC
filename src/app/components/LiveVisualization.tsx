@@ -510,19 +510,20 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
       {startTarget && createPortal(<TranscriptionButton frameIntervalMs={autoMiro ? 2000 : 10000} deepgramApiKey={deepgramKey}
         startLabel="ライブ可視化を開始"
         beforeStart={async () => {
-          if (!venueBoardId) { reportError('Miro ボードの URL が未確定です。'); return false; }
+          if (autoMiro && !venueBoardId) { reportError('Miro ボードの URL が未確定です。'); return false; }
           if (autoMiro && !canStart) { reportError('自分のセッションを選ぶか、新規セッションを作成してください。'); return false; }
           if (autoMiro && !import.meta.env.DEV) {
             if (!miroToken) { reportError('Miro アクセストークンが未登録のため、ライブ可視化を開始できません。'); return false; }
             if (!/^[!-~]+$/.test(miroToken)) { reportError('Miro トークンの形式が不正です。空白や全角文字を除いてください。'); return false; }
             try {
-              const query = new URLSearchParams({ mode: 'check', boardId: venueBoardId });
+              const query = new URLSearchParams({ mode: 'check', boardId: venueBoardId! });
               const response = await fetch(`/api/rehearsal-miro?${query}`, {
                 method: 'POST', headers: { Authorization: `Bearer ${miroToken}` },
                 signal: AbortSignal.timeout(10000),
               });
-              if (!response.ok || !(await response.json()).ok) {
-                reportError(`Miro ボードを読み取れませんでした（${response.status}）。${response.status === 504 ? 'タイムアウトしました。' : ''}`);
+              const result = await response.json().catch(() => null);
+              if (!response.ok || result?.ok !== true) {
+                reportError(`Miro ボードを読み取れませんでした（${response.status}）。${result?.error || '接続確認サーバーから正常な応答がありません。'}`);
                 return false;
               }
             } catch (error) {
@@ -531,7 +532,7 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
             }
           }
           if (autoMiro && !openaiKey) { reportError('OpenAI APIキーが未登録です。'); return false; }
-          liveBoard.current = autoMiro ? venueBoardId : undefined;
+          liveBoard.current = autoMiro ? venueBoardId! : undefined;
           return true;
         }}
         checkKey={checkKey}

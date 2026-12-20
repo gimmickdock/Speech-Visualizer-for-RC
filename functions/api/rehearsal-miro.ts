@@ -12,34 +12,52 @@ export async function onRequest({ request }: { request: Request }) {
   }
   if (request.method !== 'POST') return new Response(null, { status: 405 });
   const query = new URL(request.url).searchParams;
-  if (query.get('mode') === 'token') {
-    const reply = (status: number) => Response.json({ ok: status === 200 }, {
+  const mode = query.get('mode');
+  if (mode === 'token' || mode === 'check') {
+    const reply = (status: number, error = '') => Response.json({ ok: status === 200, error }, {
       status, headers: { 'Cache-Control': 'no-store' },
     });
-    try {
-      const result = await fetch('https://api.miro.com/v1/oauth-token', {
-        headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000), redirect: 'error',
-      });
-      if (!result.ok) return reply(result.status);
-      const context = await result.json();
-      return reply(context && typeof context === 'object' && !Array.isArray(context) && Object.keys(context).length ? 200 : 502);
-    } catch (error) {
-      return reply((error as Error).name === 'TimeoutError' ? 504 : 502);
-    }
-  }
-  if (query.get('mode') === 'check') {
     const id = query.get('boardId') ?? '';
-    if (!isMiroBoardId(id)) return Response.json({ ok: false }, { status: 400 });
+    if (mode === 'check' && !isMiroBoardId(id)) return reply(400, 'ボードIDの形式を確認してください。');
+    const url = mode === 'token' ? 'https://api.miro.com/v1/oauth-token'
+      : `https://api.miro.com/v2/boards/${encodeURIComponent(id)}/items?limit=10`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      const result = await fetch(`https://api.miro.com/v2/boards/${encodeURIComponent(id)}/items?limit=10`, {
-        headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000), redirect: 'error',
-      });
-      const valid = result.ok && Array.isArray(((await result.json()) as { data?: unknown }).data);
-      return Response.json({ ok: valid }, { status: valid ? 200 : result.ok ? 502 : result.status,
-        headers: { 'Cache-Control': 'no-store' } });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await fetch(url, {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+          signal: controller.signal, redirect: 'manual',
+        });
+        if (response.status >= 300 && response.status < 400) return reply(502, 'Miro API が別のURLへの転送を要求しました。');
+        if (!response.ok) {
+          if (!attempt && [502, 503, 504].includes(response.status)) {
+            await response.body?.cancel();
+            await new Promise(resolve => setTimeout(resolve, 350));
+            continue;
+          }
+          const status = response.status;
+          const reason = status === 401 || (mode === 'token' && status === 400) ? '認証に失敗しました。トークンを確認してください。'
+            : status === 403 ? 'アクセス権限を確認してください。'
+            : status === 404 ? '接続先が見つかりません。'
+            : status === 429 ? 'リクエスト上限です。時間をおいて再試行してください。'
+            : 'リクエストに失敗しました。';
+          return reply(status, `Miro API（${status}）${reason}`);
+        }
+        const data = await response.json() as { data?: unknown } | null;
+        const valid = mode === 'check' ? Array.isArray(data?.data)
+          : !!data && typeof data === 'object' && !Array.isArray(data) && Object.keys(data).length > 0;
+        return valid ? reply(200) : reply(502, 'Miro API の応答形式が想定と異なります。');
+      }
     } catch (error) {
-      return Response.json({ ok: false }, { status: (error as Error).name === 'TimeoutError' ? 504 : 502 });
+      if (controller.signal.aborted) return reply(504, 'Miro API が8秒以内に応答しませんでした。');
+      if (error instanceof SyntaxError) return reply(502, 'Miro API の応答をJSONとして読み取れませんでした。');
+      return reply(502, error instanceof TypeError ? 'アプリのサーバーから Miro API への通信に失敗しました。'
+        : 'アプリのサーバー内で接続確認処理に失敗しました。');
+    } finally {
+      clearTimeout(timer);
     }
+    return reply(502, 'Miro API の再試行に失敗しました。');
   }
   const body = await request.text();
   if (body.length > 96000) return new Response(null, { status: 413 });
