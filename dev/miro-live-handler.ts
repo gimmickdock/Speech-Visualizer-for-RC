@@ -8,6 +8,17 @@ import { bounds, contains, getPanels, overlaps, plain, normalizeMiroText, type M
 
 const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
 
+// Wait for both responses even on error so tracking includes every successful change.
+async function inPairs<T>(items: T[], run: (item: T) => Promise<void>, independent = (_a: T, _b: T) => true) {
+  for (let i = 0; i < items.length;) {
+    const size = i + 1 < items.length && independent(items[i], items[i + 1]) ? 2 : 1;
+    const results = await Promise.allSettled(items.slice(i, i + size).map(run));
+    const failed = results.find(result => result.status === 'rejected');
+    if (failed?.status === 'rejected') throw failed.reason;
+    i += size;
+  }
+}
+
 export function createMiroHandler(token: string) {
   type FrameState = {
     shapeIds: Map<string, string>;
@@ -15,7 +26,7 @@ export function createMiroHandler(token: string) {
     board: Board;
   };
   const boardStates = new Map<string, Map<string, FrameState>>();
-  const busyBoards = new Set<string>();
+  const busyPanels = new Set<string>();
 
   async function request<T>(boardId: string, path: string, method = 'GET', payload?: object): Promise<T> {
     const url = `https://api.miro.com/v2/boards/${encodeURIComponent(boardId)}${path}`;
@@ -153,7 +164,7 @@ export function createMiroHandler(token: string) {
       }
     }
     if (removeFirst) await removeUnusedCards();
-    for (const card of moves) {
+    await inPairs(moves, async card => {
       const remoteId = shapeIds.get(card.id);
       if (remoteId) await request(boardId, `/shapes/${remoteId}`, 'PATCH', shapePayload(card, panel));
       else {
@@ -161,7 +172,11 @@ export function createMiroHandler(token: string) {
         shapeIds.set(card.id, created.id);
       }
       rememberCard(card);
-    }
+    }, (a, b) => {
+      // The second move may need the first card to vacate its old position.
+      const old = state.board.cards.find(card => card.id === a.id);
+      return a.id !== b.id && !overlaps(a, b) && (!old || !overlaps(old, b));
+    });
     const edges = new Map(next.arrows.map(arrow => [arrowKey(arrow), arrow]));
     for (const [key, existing] of edgeIds) {
       if (edges.has(key)) continue;
@@ -169,12 +184,12 @@ export function createMiroHandler(token: string) {
       edgeIds.delete(key);
       state.board = { ...state.board, arrows: state.board.arrows.filter(arrow => arrowKey(arrow) !== key) };
     }
-    for (const [key, edge] of edges) {
+    await inPairs([...edges], async ([key, edge]) => {
       const route = routeArrow(next, edge, panel.elements)!;
       const { fromSide, toSide, shape } = route;
       const label = visibleArrowLabel(route, edge.label, [...next.cards, ...panel.elements]);
       let existing = edgeIds.get(key);
-      if (existing?.label === label && existing.fromSide === fromSide && existing.toSide === toSide && existing.shape === shape) continue;
+      if (existing?.label === label && existing.fromSide === fromSide && existing.toSide === toSide && existing.shape === shape) return;
       const captions = label ? [{ content: escape(label), position: '50%' }] : [];
       const style = { endStrokeCap: 'arrow', textOrientation: 'horizontal' };
       const geometry = {
@@ -200,7 +215,7 @@ export function createMiroHandler(token: string) {
         edgeIds.set(key, { id: created.id, label, fromSide, toSide, shape });
       }
       rememberArrow(edge);
-    }
+    });
     if (!removeFirst) await removeUnusedCards();
     state.board = next;
   }
@@ -212,14 +227,15 @@ export function createMiroHandler(token: string) {
     const query = new URL(req.url).searchParams;
     const boardId = query.get('boardId') ?? '';
     if (!isMiroBoardId(boardId)) return send(400, { error: 'Miro会場に投稿先ボードの URL を入力してください。' });
-    if (busyBoards.has(boardId)) return send(409, { error: 'この Miro ボードの更新が進行中です。' });
     const expectedId = query.get('frameId');
     const listing = req.method === 'GET' && query.get('mode') === 'panels';
     if (!listing && !expectedId) return send(400, { error: '書き込み先を特定できません。' });
-    busyBoards.add(boardId);
+    const lock = JSON.stringify([boardId, expectedId]);
+    if (!listing && busyPanels.has(lock)) return send(409, { error: 'この発表枠の更新が進行中です。' });
+    if (!listing) busyPanels.add(lock);
     const states = boardStates.get(boardId) ?? new Map<string, FrameState>();
     boardStates.set(boardId, states);
-    if (includeTracking && tracking && expectedId) {
+    if (!listing && includeTracking && tracking && expectedId) {
       try {
         const incoming = tracking as { board: Board; shapes: [string, string][]; edges: [string, FrameState['edgeIds'] extends Map<string, infer Edge> ? Edge : never][] };
         if (incoming.shapes.length > 64 || incoming.edges.length > 96 ||
@@ -230,7 +246,7 @@ export function createMiroHandler(token: string) {
         validateBoard(incoming.board, Infinity, Infinity);
         states.set(expectedId, { board: incoming.board, shapeIds: new Map(incoming.shapes), edgeIds: new Map(incoming.edges) });
       } catch {
-        busyBoards.delete(boardId);
+        if (!listing) busyPanels.delete(lock);
         return send(400, { error: 'Miro カードの追跡情報を読み込めません。' });
       }
     }
@@ -253,11 +269,19 @@ export function createMiroHandler(token: string) {
       if (req.method === 'GET') return respond(200, current);
       const body = await req.text();
       if (body.length > 48000) return send(413, { error: '編集案が大きすぎます。' });
-      const { next, baseline, area } = JSON.parse(body) as { next: Board; baseline: Board; area: Rect };
-      const geometry = (value: Board) => [...value.cards].sort((a, b) => a.id.localeCompare(b.id)).map(c => [c.id,c.x,c.y,c.width,c.height,c.text]);
-      if (!baseline || JSON.stringify(geometry(baseline)) !== JSON.stringify(geometry(current.board))) {
+      const { next, baseline, area, organizing } = JSON.parse(body) as { organizing?: boolean; next: Board; baseline: Board; area: Rect };
+      const geometry = (value: Board) => [...value.cards].sort((a, b) => a.id.localeCompare(b.id)).map(c => [c.id,c.x,c.y,c.width,c.height,c.text,c.type]);
+      // Preserve posts made during AI inference. Moves, edits and deletions still invalidate the plan.
+      const originalIds = new Set(baseline?.cards.map(card => card.id));
+      const added = organizing === true ? current.board.cards.filter(card => !originalIds.has(card.id)) : [];
+      const compared = added.length ? { ...current.board, cards: current.board.cards.filter(card => originalIds.has(card.id)) } : current.board;
+      if (!baseline || JSON.stringify(baseline.arrows) !== JSON.stringify(current.board.arrows) || JSON.stringify(geometry(baseline)) !== JSON.stringify(geometry(compared))) {
         return send(409, { error: '編集案を作成中に Miro の配置が変わりました。再度実行してください。' });
       }
+      if (added.some(card => next.cards.some(target => target.id === card.id || overlaps(target, card)))) {
+        return send(409, { error: '追加カードと重なるため最新の配置で再試行します。' });
+      }
+      next.cards.push(...added);
       validateBoard(next, current.width, current.height);
       if (next.cards.some(card => {
         const geometry = miroNodeGeometry(card.text, card.type);
@@ -285,6 +309,6 @@ export function createMiroHandler(token: string) {
       const status = (error as { status?: number }).status;
       if (status === 403 || status === 404) return send(status, { error: 'この Miro ボードにアクセスできません。URL とアクセストークンの権限を確認してください。' });
       return send(502, { error: error instanceof Error ? error.message : String(error) });
-    } finally { busyBoards.delete(boardId); }
+    } finally { if (!listing) busyPanels.delete(lock); }
   };
 }

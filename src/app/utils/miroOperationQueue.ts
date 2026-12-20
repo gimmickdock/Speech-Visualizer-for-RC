@@ -27,3 +27,16 @@ export function createMiroOperationQueue() {
     });
   };
 }
+
+// Keep each frame's tracking state ordered without blocking other speeches.
+export function createPanelQueues() {
+  const queues = new Map<string, ReturnType<typeof createMiroOperationQueue>>();
+  return (key: string) => {
+    let queue = queues.get(key);
+    if (!queue) {
+      queue = createMiroOperationQueue();
+      queues.set(key, queue);
+    }
+    return queue;
+  };
+}

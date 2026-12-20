@@ -4,7 +4,7 @@ import { loadMiroLayoutReferences } from '../utils/miroLayoutReferences';
 import { layoutSpeechFlow } from '../utils/miroFlowLayout';
 import { planCardMoves } from '../utils/miroCardTransition';
 import { routeArrow } from '../utils/miroArrowRouting';
-import { createMiroOperationQueue } from '../utils/miroOperationQueue';
+import { createPanelQueues } from '../utils/miroOperationQueue';
 import { MIRO_NODE_WIDTH } from '../utils/miroCardStyle';
 import { renderPanel } from '../utils/miroPanelImage';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -20,7 +20,7 @@ type EditJob = {
 };
 const editKey = (job: EditJob) => `${job.boardId}:${job.panelId}`;
 
-type MiroUpdate = { next: Board; baseline: Board; area: Rect };
+type MiroUpdate = { organizing?: boolean; next: Board; baseline: Board; area: Rect };
 
 function createMiroClient(token: string) {
   const tracking = new Map<string, unknown>();
@@ -34,6 +34,9 @@ function createMiroClient(token: string) {
       body: JSON.stringify({ update, tracking: tracking.get(key) }),
     });
     const data = await response.json();
+    if (response.ok && query.has('frameId') && data?.frameId !== query.get('frameId')) {
+      throw Error('Miro の応答が指定した発表枠と一致しません。');
+    }
     if (data.tracking) tracking.set(key, data.tracking);
     if (!response.ok) throw Error(`Miro (${response.status}) ${data.error || '接続に失敗しました。'}`);
     return data;
@@ -67,13 +70,14 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
   const [miro, setMiro] = useState<MiroState>();
   const [status, setStatus] = useState('');
   const [editorStatus, setEditorStatus] = useState('');
+  const [activeEdits, setActiveEdits] = useState<Record<string, string>>({});
   const recoveryAfter = useRef(new Map<string, number>());
   const [deferredCount, setDeferredCount] = useState(0);
   const editQueue = useRef(new Map<string, EditJob>());
   const editorRunning = useRef(new Set<string>());
   const postedBatches = useRef(new Map<string, number>());
   const lastPostedEdit = useRef<EditJob>();
-  const writes = useRef(createMiroOperationQueue());
+  const writes = useRef(createPanelQueues());
   const focusedPanel = useRef<string>();
   const continueImmediately = useRef(false);
   const areas = useRef(new Map<string, Rect>());
@@ -106,7 +110,6 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
   function queueEdit(job: EditJob) {
     const key = editKey(job);
     const queued = editQueue.current.get(key);
-    if (!job.final && !queued?.final && (postedBatches.current.get(key) ?? 0) < 2) return;
     editQueue.current.set(key, { ...job, final: job.final || queued?.final });
     queueMicrotask(() => { void editLatest.current(); });
   }
@@ -135,15 +138,17 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
     const key = editKey(job);
     editQueue.current.delete(key);
     editorRunning.current.add(key);
-    setEditorStatus(`${job.final ? '最終整理中' : '整理中'}｜${job.title}`);
+    setActiveEdits(previous => ({ ...previous, [key]: `${job.final ? '最終整理中' : '整理中'}｜${job.title}` }));
     try {
-      const current = await writes.current(() => client.state(job.boardId, job.panelId), false);
+      const [current, references] = await Promise.all([
+        writes.current(key)(() => client.state(job.boardId, job.panelId), false),
+        loadMiroLayoutReferences().catch(() => []),
+      ]);
       if (!current.board.cards.length) {
         setEditorStatus('');
         return;
       }
       const panel = { ...job.panel, elements: current.obstacles };
-      const references = await loadMiroLayoutReferences().catch(() => []);
       const image = renderPanel(panel, current.board);
       let next = await proposeBoard(openaiKey, model, job.evidence,
         current.board, current.width, current.height, job.area, undefined, image, references, [], [], job.final);
@@ -185,14 +190,11 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
         next = { ...safeBoard, arrows: [...arrows.values()] };
         if (misplaced(next).length) throw Error('記入欄に収まる整理案がまだ見つかりません。');
       }
-      const changed = await writes.current(async () => {
+      const changed = await writes.current(key)(async () => {
         if (!job.final && editQueue.current.get(key)?.final) return false;
-        const latest = await client.state(job.boardId, job.panelId);
-        if (JSON.stringify(latest.board) !== JSON.stringify(current.board)) {
-          throw Error('盤面が更新されたため、最新の配置を読み直します。');
-        }
-        if (JSON.stringify([next.cards, next.arrows]) === JSON.stringify([latest.board.cards, latest.board.arrows])) return false;
-        await client.state(job.boardId, job.panelId, { next, baseline: latest.board, area: job.area });
+        if (JSON.stringify([next.cards, next.arrows]) === JSON.stringify([current.board.cards, current.board.arrows])) return false;
+        // The handler checks the baseline against a fresh snapshot before applying.
+        await client.state(job.boardId, job.panelId, { organizing: true, next, baseline: current.board, area: job.area });
         return true;
       }, false);
       if (partial) {
@@ -208,6 +210,11 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
       setEditorStatus(`${retry ? '整理を再試行予定' : '整理を保留'}｜${job.title}（${message}）`);
     } finally {
       editorRunning.current.delete(key);
+      setActiveEdits(previous => {
+        const copy = { ...previous };
+        delete copy[key];
+        return copy;
+      });
       queueMicrotask(() => { void editLatest.current(); });
     }
   }
@@ -233,19 +240,21 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
       const cursor = processed.current;
       const boardId = liveBoard.current;
       if (!boardId) throw Error('Miro会場に投稿先ボードの URL を入力してください。');
-      const data = await writes.current(() => client.panels(boardId));
+      const data = await client.panels(boardId);
       if (data.boardId !== boardId || !data.panels?.length) throw Error('Miro ボードで発表の候補領域を確認できません。');
-      const context = evidence.current.slice(Math.max(contextStart.current, cursor - 12), cursor);
       const candidates = data.panels;
       const headings = candidates.map(panel => panel.elements.map(element => element.text).filter(Boolean));
-      const observations = titles.current.map(item => ({ ...item, matches: matchVisibleMiroTitle(item.title, headings) }))
-        .filter(item => item.matches.length === 1);
+      const readObservations = () => titles.current.map(item => ({ ...item, matches: matchVisibleMiroTitle(item.title, headings) }))
+        .filter(item => item.matches.length === 1).sort((a, b) => a.at - b.at);
+      const observations = readObservations();
       const activeTitle = observations.filter(item => item.at <= pending[0].at).at(-1);
-      const nextTitle = activeTitle && observations.find(item => item.at > pending[0].at && item.matches[0] !== activeTitle.matches[0]);
+      const nextTitle = observations.find(item => item.at > pending[0].at && item.matches[0] !== activeTitle?.matches[0]);
       const boundary = nextTitle ? pending.findIndex(item => item.at >= nextTitle.at) : -1;
       const batch = boundary > 0 ? pending.slice(0, boundary) : pending;
+      const newSpeech = activeTitle && candidates[activeTitle.matches[0]].id !== miro?.frameId;
+      const context = newSpeech ? [] : evidence.current.slice(Math.max(contextStart.current, cursor - 12), cursor);
       const panelImages = candidates.map(panel => renderPanel(panel));
-      const match = await identifyFrame(openaiKey, model, [...context, ...batch], panelImages, context.length, miro?.frameTitle,
+      const match = await identifyFrame(openaiKey, model, [...context, ...batch], panelImages, context.length, newSpeech ? undefined : miro?.frameTitle,
         headings, activeTitle?.title);
       if (match.skip) {
         processed.current = cursor + match.skip;
@@ -259,6 +268,11 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
         lastTitleEvidence.current = signature;
         setStatus(match.ambiguousTitle ? '同じ発表タイトルの Miro 枠が複数あり、投稿先を保留しています。' : '発表と書き込み先を特定できるまで発話を保留しています。');
         if (finishing) finalizePreviousEdit();
+        setFinishing(false);
+        return;
+      }
+      if (activeTitle && activeTitle.matches[0] !== match.index) {
+        setStatus('映像のタイトルと投稿先が一致しないため、投稿を保留しています。');
         setFinishing(false);
         return;
       }
@@ -279,26 +293,35 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
         onMiroDestination(boardId, panel.rect);
       }
       if (lastPostedEdit.current && editKey(lastPostedEdit.current) !== `${boardId}:${panel.id}`) finalizePreviousEdit();
-      const matchedCount = boundary > 0 ? boundary : match.count;
+      const matchedCount = Math.min(batch.length, match.count);
+      const reachedBoundary = !!activeTitle && boundary > 0 && matchedCount === boundary;
       const confirmedEnd = cursor + matchedCount;
-      const editorEvidence = evidence.current.slice(Math.max(samePanel ? contextStart.current : cursor, confirmedEnd - 70), confirmedEnd);
-      const edit = { boardId, panelId: panel.id, title: match.title, area, panel, evidence: editorEvidence };
+      const destination = { boardId, panelId: panel.id, title: match.title, area, panel };
       const retry = generated.current;
       const retryCount = retry?.cursor === cursor && retry.panelId === panel.id && retry.count <= confirmedEnd
         ? retry.count - cursor : 0;
-      const firstPost = !postedBatches.current.has(editKey(edit));
-      const publishCount = (boundary > 0 ? boundary : retryCount) || publicationSize(matchedCount, match.topicEnd, now() - pending[0].at, finishing, match.sessionEnd || boundary > 0, firstPost);
+      const firstPost = !postedBatches.current.has(`${boardId}:${panel.id}`);
+      const publishCount = (reachedBoundary ? boundary : retryCount) || publicationSize(matchedCount, match.topicEnd, now() - pending[0].at, finishing, match.sessionEnd || boundary > 0, firstPost);
       if (!publishCount) {
         lastTitleEvidence.current = signature;
-        if (samePanel && lastPostedEdit.current) {
-          lastPostedEdit.current = edit;
-          queueEdit(edit);
-        }
         setStatus('話題の切れ目を確認中。約3分で途中でも投稿します。');
         return;
       }
       const count = cursor + publishCount;
       const chunk = evidence.current.slice(cursor, count);
+      const edit = { ...destination, evidence: evidence.current.slice(Math.max(samePanel ? contextStart.current : cursor, count - 70), count) };
+      // Title OCR can finish while routing or generating nodes. Never switch an in-flight
+      // post to another frame. Reclassify the unconsumed transcript instead.
+      const checkDestination = () => {
+        const latest = readObservations();
+        const first = latest.filter(item => item.at <= chunk[0].at).at(-1);
+        if ((first && first.matches[0] !== match.index) || latest.some(item =>
+          item.at > chunk[0].at && item.at <= chunk[chunk.length - 1].at && item.matches[0] !== match.index)) {
+          generated.current = undefined;
+          throw Error('発表の切り替わりを検知したため、発話と投稿先を再確認します。');
+        }
+      };
+      checkDestination();
       let prepared = generated.current;
       if (!prepared || prepared.cursor !== cursor || prepared.count !== count || prepared.panelId !== panel.id) {
         if (!liveSession.current) throw Error('先にスピーチのセッションを選んでください。');
@@ -313,8 +336,8 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
         id: `live-${start.current}-${cursor}-${index}`, text: node.content, type: node.type,
         topicId: `live-${start.current}-${cursor}-${node.topicId}`,
       }));
-      const publish = async () => {
-        const attempt = await writes.current(async () => {
+      const publish = async (deferred = false) => {
+        const attempt = await writes.current(editKey(edit))(async () => {
           const current = await client.state(boardId, panel.id);
           let next: Board;
           try {
@@ -323,6 +346,7 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
             if (!(error instanceof NoRoom) || !current.board.cards.length) throw error;
             return { full: current };
           }
+          if (!deferred) checkDestination();
           return { posted: await client.state(boardId, panel.id, { next, baseline: current.board, area }) };
         });
         if (attempt.posted) return attempt.posted;
@@ -339,11 +363,12 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
         } finally {
           setEditorStatus('');
         }
-        const result = await writes.current(async () => {
+        const result = await writes.current(editKey(edit))(async () => {
           const latest = await client.state(boardId, panel.id);
           if (JSON.stringify(latest.board) !== JSON.stringify(current.board)) {
             throw Error('整理中に盤面が更新されました。最新の配置で再試行します。');
           }
+          if (!deferred) checkDestination();
           return client.state(boardId, panel.id, { next, baseline: current.board, area });
         });
         recoveryAfter.current.delete(editKey(edit));
@@ -353,10 +378,10 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
       try {
         applied = await publish();
       } catch (error) {
-        if (boundary <= 0 || count !== cursor + boundary ||
+        if (!reachedBoundary || count !== cursor + boundary ||
             !(error instanceof NoRoom)) throw error;
         deferredPosts.current.push(async () => {
-          await publish();
+          await publish(true);
           queueEdit({ ...edit, final: true });
         });
         setDeferredCount(value => value + 1);
@@ -373,7 +398,12 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
       const key = editKey(edit);
       postedBatches.current.set(key, (postedBatches.current.get(key) ?? 0) + 1);
       lastPostedEdit.current = edit;
-      queueEdit(edit);
+      const speechEnded = reachedBoundary || (match.sessionEnd && count === confirmedEnd);
+      if (speechEnded) {
+        finalizePreviousEdit();
+      } else {
+        queueEdit(edit);
+      }
       if (!samePanel) {
         contextStart.current = cursor;
         if (focusedPanel.current !== panel.id) {
@@ -381,6 +411,7 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
           onMiroDestination(boardId, panel.rect);
         }
       }
+      if (speechEnded) contextStart.current = count;
       setMiro({ ...applied, frameTitle: match.title });
       processed.current = count;
       if (match.sessionEnd || boundary > 0 || retryCount && count < evidence.current.length) continueImmediately.current = true;
@@ -490,7 +521,7 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
 
   return (
     <div className="flex items-center gap-2">
-      {statusTarget && (automatic || received > 0 || audioError || status || editorStatus || deferredCount > 0) && createPortal(
+      {statusTarget && (automatic || received > 0 || audioError || status || Object.keys(activeEdits).length > 0 || editorStatus || deferredCount > 0) && createPortal(
         <div role="status" className="space-y-1 text-xs leading-relaxed text-slate-600">
           {(automatic || received > 0 || audioError) && (
             <p>{audioError || (received ? `文字起こしを ${received} 件受信` : 'YouTube の発話を待機中')}</p>
@@ -498,6 +529,7 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
           {received > processed.current && <p>未投稿の発話 {received - processed.current} 件</p>}
           {status && <p>{status}</p>}
           {deferredCount > 0 && <p>前の発表で空き待ちの投稿 {deferredCount} 件を再試行中</p>}
+          {Object.entries(activeEdits).map(([key, label]) => <p key={key}>{label}</p>)}
           {editorStatus && <p>{editorStatus}</p>}
         </div>,
         statusTarget,
