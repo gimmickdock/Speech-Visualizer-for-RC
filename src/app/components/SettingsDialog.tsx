@@ -1,4 +1,4 @@
-import { availableModels, DEFAULT_MIRO_MODEL, DEFAULT_TEXT_MODEL } from '../utils/openaiTextModel';
+import { availableModels, modelChoices, recommendedModel, DEFAULT_MIRO_MODEL, DEFAULT_TEXT_MODEL } from '../utils/openaiTextModel';
 import React, { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from './ui/dialog';
 import { Button } from './ui/button';
@@ -73,6 +73,10 @@ export function SettingsDialog({
         if (!Array.isArray(ids)) throw new Error('Invalid model list');
         if (controller.signal.aborted) return;
         setModels(ids);
+        const text = recommendedModel(ids, DEFAULT_TEXT_MODEL);
+        const miro = recommendedModel(ids, DEFAULT_MIRO_MODEL);
+        if (text) setLocalNodeModel(value => value === DEFAULT_TEXT_MODEL ? text : value);
+        if (miro) setLocalAiModel(value => value === DEFAULT_MIRO_MODEL ? miro : value);
         setOpenaiStatus('valid');
       } catch {
         if (!controller.signal.aborted) setOpenaiStatus('invalid');
@@ -81,11 +85,12 @@ export function SettingsDialog({
     return () => { clearTimeout(timer); controller.abort(); };
   }, [isOpen, localOpenaiApiKey, reload]);
 
-  const modelOptions = (current: string) => {
-    const ids = models.length ? models : [...new Set([current, DEFAULT_TEXT_MODEL, DEFAULT_MIRO_MODEL])];
+  const modelOptions = (current: string, preferred: string) => {
+    const choices = modelChoices(models, current, preferred);
     return <>
-      {!ids.includes(current) && <SelectItem value={current} disabled>{current}（一覧にありません）</SelectItem>}
-      {ids.map(id => <SelectItem key={id} value={id}>{id.replace(/^gpt-/, 'GPT-').replace(/-luna$/, ' Luna').replace(/-mini$/, ' mini')}</SelectItem>)}
+      {choices.map(({ id, label }) => <SelectItem key={id} value={id}>{label}</SelectItem>)}
+      {!choices.some(item => item.id === current) &&
+        <SelectItem value={current} disabled>{current}（一覧にありません）</SelectItem>}
     </>;
   };
 
@@ -206,7 +211,7 @@ export function SettingsDialog({
             <Select value={localNodeModel} onValueChange={setLocalNodeModel}>
               <SelectTrigger id="node-model"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {modelOptions(localNodeModel)}
+                {modelOptions(localNodeModel, DEFAULT_TEXT_MODEL)}
               </SelectContent>
             </Select>
             {openaiStatus === 'checking' && <p className="text-xs text-muted-foreground">モデル一覧を取得中…</p>}
@@ -221,7 +226,7 @@ export function SettingsDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {modelOptions(localAiModel)}
+                {modelOptions(localAiModel, DEFAULT_MIRO_MODEL)}
               </SelectContent>
             </Select>
           </div>

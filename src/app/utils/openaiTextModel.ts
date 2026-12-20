@@ -14,6 +14,27 @@ export function availableModels(data: { id: string }[]) {
   return [...new Set(data.map(item => item.id).filter(isChatModel))].sort().reverse();
 }
 
+// The models endpoint has no retirement or replacement metadata.
+// Prefer the configured ID, then a newer version in the same family.
+export function recommendedModel(ids: string[], preferred: string) {
+  if (!ids.length || ids.includes(preferred)) return preferred;
+  const family = preferred.slice(preferred.lastIndexOf('-'));
+  const compare = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
+  return ids.filter(id => isChatModel(id) && id.endsWith(family) && compare(id, preferred) > 0)
+    .sort(compare).pop();
+}
+
+export function modelChoices(ids: string[], current: string, preferred: string) {
+  const recommended = recommendedModel(ids, preferred);
+  const choices = ids.length ? ids : [DEFAULT_TEXT_MODEL, DEFAULT_MIRO_MODEL, current];
+  const ordered = recommended ? [recommended, ...choices] : choices;
+  return [...new Set(ordered)].map(id => ({
+    id,
+    label: id.replace(/^gpt-/, 'GPT-').replace(/-luna$/, ' Luna').replace(/-mini$/, ' mini')
+      + (id === recommended ? '（推奨）' : ''),
+  }));
+}
+
 export function textModel(value?: string | null): string {
   return isChatModel(value) ? value : DEFAULT_TEXT_MODEL;
 }
