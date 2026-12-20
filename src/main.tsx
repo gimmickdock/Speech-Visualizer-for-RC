@@ -1,4 +1,3 @@
-import { ErrorDialog } from './app/components/ErrorDialog';
 
   import React from "react";
   import { createRoot } from "react-dom/client";
@@ -39,7 +38,6 @@ import { ErrorDialog } from './app/components/ErrorDialog';
 
   createRoot(document.getElementById("root")!).render(
     <>
-    <ErrorDialog />
     <AppErrorBoundary>
       <App />
     </AppErrorBoundary>

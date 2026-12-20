@@ -1,3 +1,4 @@
+import { ErrorConsole } from './ErrorDialog';
 import { reportError } from '../utils/reportError';
 import React, { useState, useRef, useEffect } from 'react';
 import { Button } from './ui/button';
@@ -197,7 +198,7 @@ export function TextInputForm({
       {/* Form Header with Buttons */}
       {userRole !== 'viewer' && (
         <div className="flex items-center justify-start">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 pr-10">
             <Button
               onClick={() => onSubmit(value, informationLevel)}
               disabled={!value.trim() || isProcessing || inputDisabled || liveReadOnly}
@@ -258,27 +259,29 @@ export function TextInputForm({
       )}
 
 
-      {/* Input Form - Only show for non-viewers */}
-      {!collapsed && userRole !== 'viewer' && (
-        <form onSubmit={handleSubmit} className="space-y-3">
-          <div className="flex flex-col gap-2 sm:flex-row sm:gap-3">
-            <Textarea
-              id="rc_speech_text_inptut"
-              value={value}
-              onChange={(e) => onChange(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder={liveReadOnly ? 'YouTube の文字起こしを待っています…' : inputDisabled ? 'テキスト入力権限がありません' : 'スピーチ内容を入力してください...'}
-              readOnly={liveReadOnly}
-              className="h-[80px] min-w-0 flex-1 resize-none"
-              disabled={inputDisabled}
-            />
-            {liveStatusRef && <div ref={liveStatusRef} className="empty:hidden sm:w-48 sm:shrink-0" />}
-          </div>
-          <p className="text-xs text-gray-500">
-            {liveReadOnly ? '文字起こしからノードを自動生成して Miro に送信します' : 'Ctrl+Enter または Cmd+Enter で送信できます'}
-          </p>
-        </form>
-      )}
+      <div className={collapsed || userRole === 'viewer' ? 'min-w-0' : 'grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2'}>
+        {!collapsed && userRole !== 'viewer' && (
+          <form onSubmit={handleSubmit} className="min-w-0 space-y-2">
+            <div className="space-y-2">
+              <Textarea
+                id="rc_speech_text_inptut"
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder={liveReadOnly ? 'YouTube の文字起こしを待っています…' : inputDisabled ? 'テキスト入力権限がありません' : 'スピーチ内容を入力してください...'}
+                readOnly={liveReadOnly}
+                className="h-28 min-w-0 resize-none"
+                disabled={inputDisabled}
+              />
+              {liveStatusRef && <div ref={liveStatusRef} className="max-h-16 overflow-y-auto empty:hidden" />}
+            </div>
+            <p className="text-xs text-gray-500">
+              {liveReadOnly ? '文字起こしからノードを自動生成して Miro に送信します' : 'Ctrl+Enter または Cmd+Enter で送信できます'}
+            </p>
+          </form>
+        )}
+        <ErrorConsole collapsed={!!collapsed} />
+      </div>
 
       {/* Input History */}
       {!collapsed && (
