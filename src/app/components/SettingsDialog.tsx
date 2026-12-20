@@ -98,6 +98,42 @@ export function SettingsDialog({
     </>;
   };
 
+  const [miroStatus, setMiroStatus] = useState<'idle' | 'checking' | 'valid' | 'invalid'>('idle');
+  const miroCheck = React.useRef<AbortController | null>(null);
+  useEffect(() => {
+    setMiroStatus('idle');
+    return () => miroCheck.current?.abort();
+  }, [isOpen, localMiroToken]);
+
+  async function checkMiroToken() {
+    const token = localMiroToken.trim();
+    if (!/^[!-~]+$/.test(token)) {
+      setMiroStatus('invalid');
+      toast.error('Miro アクセストークンを半角英数字・記号で入力してください。');
+      return;
+    }
+    const controller = new AbortController();
+    miroCheck.current = controller;
+    setMiroStatus('checking');
+    try {
+      const response = await fetch('/api/rehearsal-miro?mode=token', {
+        method: 'POST', headers: { Authorization: `Bearer ${token}` }, redirect: 'error',
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+      });
+      const valid = response.ok && (await response.json()).ok === true;
+      if (controller.signal.aborted) return;
+      setMiroStatus(valid ? 'valid' : 'invalid');
+      if (valid) toast.success('Miro アクセストークンが有効です。');
+      else toast.error(response.status === 401 ? 'Miro アクセストークンが無効か期限切れです。'
+        : response.status === 429 ? '時間をおいて再度お試しください。'
+        : `Miro の接続を確認できませんでした（${response.status}）。`);
+    } catch {
+      if (controller.signal.aborted) return;
+      setMiroStatus('invalid');
+      toast.error('Miro に接続できませんでした。通信環境を確認して再度お試しください。');
+    }
+  }
+
   const checkDeepgramApiKey = (apiKey: string) => {
     if (!apiKey.trim()) {
       setDeepgramStatus('invalid');
@@ -264,7 +300,16 @@ export function SettingsDialog({
           </div>
 
           {!import.meta.env.DEV && <div className="space-y-2">
-            <Label htmlFor="miro-token">Miro アクセストークン</Label>
+            <div className="flex items-center justify-between">
+              <Label htmlFor="miro-token">Miro アクセストークン</Label>
+              <div className="flex items-center gap-2">
+                {renderStatus(miroStatus)}
+                <Button type="button" variant="outline" size="sm" onClick={checkMiroToken}
+                  disabled={miroStatus === 'checking' || !localMiroToken.trim()}>
+                  接続確認
+                </Button>
+              </div>
+            </div>
             <Input id="miro-token" type="password" value={localMiroToken} autoComplete="off"
               onChange={event => setLocalMiroToken(event.target.value)} />
             <p className="text-xs text-muted-foreground">自動Miro描画に使用します。このブラウザに保存されます。共有端末では使用後に空欄にして保存してください。</p>

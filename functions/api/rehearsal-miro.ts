@@ -12,6 +12,21 @@ export async function onRequest({ request }: { request: Request }) {
   }
   if (request.method !== 'POST') return new Response(null, { status: 405 });
   const query = new URL(request.url).searchParams;
+  if (query.get('mode') === 'token') {
+    const reply = (status: number) => Response.json({ ok: status === 200 }, {
+      status, headers: { 'Cache-Control': 'no-store' },
+    });
+    try {
+      const result = await fetch('https://api.miro.com/v1/oauth-token', {
+        headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000), redirect: 'error',
+      });
+      if (!result.ok) return reply(result.status);
+      const context = await result.json();
+      return reply(context && typeof context === 'object' && !Array.isArray(context) && Object.keys(context).length ? 200 : 502);
+    } catch (error) {
+      return reply((error as Error).name === 'TimeoutError' ? 504 : 502);
+    }
+  }
   if (query.get('mode') === 'check') {
     const id = query.get('boardId') ?? '';
     if (!isMiroBoardId(id)) return Response.json({ ok: false }, { status: 400 });
