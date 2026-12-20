@@ -11,7 +11,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FlowNode } from '../App';
 import { TranscriptionButton } from './TranscriptionButton';
-import { appendNodes, identifyFrame, MAX_POST_WAIT_SECONDS, proposeBoard, publicationSize, readPlayerTitles, matchVisibleMiroTitle, type Board, type Evidence } from '../utils/rehearsal';
+import { fitBatch, NoRoom, identifyFrame, MAX_POST_WAIT_SECONDS, proposeBoard, publicationSize, readPlayerTitles, matchVisibleMiroTitle, type Board, type Evidence } from '../utils/rehearsal';
 
 type MiroState = { width: number; height: number; frameId: string; frameTitle: string; board: Board; obstacles: Panel['elements'] };
 type EditJob = {
@@ -67,6 +67,7 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
   const [miro, setMiro] = useState<MiroState>();
   const [status, setStatus] = useState('');
   const [editorStatus, setEditorStatus] = useState('');
+  const recoveryAfter = useRef(new Map<string, number>());
   const [deferredCount, setDeferredCount] = useState(0);
   const editQueue = useRef(new Map<string, EditJob>());
   const editorRunning = useRef(new Set<string>());
@@ -308,22 +309,52 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
         generated.current = prepared;
       }
       if (!prepared.nodes.length) throw Error('ノードを生成できませんでした。発話を保留しています。');
-      if (samePanel && lastPostedEdit.current) queueEdit(edit);
       const nodes = prepared.nodes.map((node, index) => ({
         id: `live-${start.current}-${cursor}-${index}`, text: node.content, type: node.type,
         topicId: `live-${start.current}-${cursor}-${node.topicId}`,
       }));
-      const publish = () => writes.current(async () => {
-        const current = await client.state(boardId, panel.id);
-        const next = appendNodes(current.board, nodes, area, current.obstacles);
-        return client.state(boardId, panel.id, { next, baseline: current.board, area });
-      });
+      const publish = async () => {
+        const attempt = await writes.current(async () => {
+          const current = await client.state(boardId, panel.id);
+          let next: Board;
+          try {
+            next = fitBatch(current.board, nodes, area, current.obstacles);
+          } catch (error) {
+            if (!(error instanceof NoRoom) || !current.board.cards.length) throw error;
+            return { full: current };
+          }
+          return { posted: await client.state(boardId, panel.id, { next, baseline: current.board, area }) };
+        });
+        if (attempt.posted) return attempt.posted;
+        const current = attempt.full!;
+        let next: Board;
+        const key = editKey(edit);
+        if ((recoveryAfter.current.get(key) ?? 0) > Date.now()) throw new NoRoom();
+        recoveryAfter.current.set(key, Date.now() + 60000);
+        setEditorStatus(`空き不足のため、既存の内容を要約・統合しています｜${match.title}`);
+        try {
+          const summary = await proposeBoard(openaiKey, model, [], current.board,
+            current.width, current.height, area, undefined, undefined, [], [], [], false, nodes);
+          next = fitBatch(summary, nodes, area, current.obstacles, current.board);
+        } finally {
+          setEditorStatus('');
+        }
+        const result = await writes.current(async () => {
+          const latest = await client.state(boardId, panel.id);
+          if (JSON.stringify(latest.board) !== JSON.stringify(current.board)) {
+            throw Error('整理中に盤面が更新されました。最新の配置で再試行します。');
+          }
+          return client.state(boardId, panel.id, { next, baseline: current.board, area });
+        });
+        recoveryAfter.current.delete(editKey(edit));
+        return result;
+      };
       let applied;
       try {
         applied = await publish();
       } catch (error) {
         if (boundary <= 0 || count !== cursor + boundary ||
-            !(error instanceof Error) || !error.message.startsWith('話題をまとめて置ける空き')) throw error;
+            !(error instanceof NoRoom)) throw error;
         deferredPosts.current.push(async () => {
           await publish();
           queueEdit({ ...edit, final: true });
@@ -352,12 +383,12 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
       }
       setMiro({ ...applied, frameTitle: match.title });
       processed.current = count;
-      if (match.sessionEnd || boundary > 0) continueImmediately.current = true;
+      if (match.sessionEnd || boundary > 0 || retryCount && count < evidence.current.length) continueImmediately.current = true;
       generated.current = undefined;
       onLiveTranscript({ consumed: count - cursor });
       setStatus(`Miro に投稿済み｜${match.title}（カード ${applied.board.cards.length} 枚）`);
     } catch (error) {
-      reportError('ライブ可視化の更新に失敗しました。' + (error instanceof Error ? error.message : String(error)), true);
+      if (!(error instanceof NoRoom)) reportError('ライブ可視化の更新に失敗しました。' + (error instanceof Error ? error.message : String(error)), true);
       setStatus(error instanceof Error ? error.message : String(error));
       if (finishing) finalizePreviousEdit();
       setFinishing(false);
@@ -464,6 +495,7 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
           {(automatic || received > 0 || audioError) && (
             <p>{audioError || (received ? `文字起こしを ${received} 件受信` : 'YouTube の発話を待機中')}</p>
           )}
+          {received > processed.current && <p>未投稿の発話 {received - processed.current} 件</p>}
           {status && <p>{status}</p>}
           {deferredCount > 0 && <p>前の発表で空き待ちの投稿 {deferredCount} 件を再試行中</p>}
           {editorStatus && <p>{editorStatus}</p>}
