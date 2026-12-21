@@ -26,9 +26,7 @@ function createMiroClient(token: string) {
   const tracking = new Map<string, unknown>();
   async function request<T>(query: URLSearchParams, update?: MiroUpdate): Promise<T> {
     const key = `${query.get('boardId')}:${query.get('frameId')}`;
-    const response = await fetch(`/api/rehearsal-miro?${query}`, import.meta.env.DEV ? update && {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(update),
-    } : {
+    const response = await fetch(`/api/rehearsal-miro?${query}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ update, tracking: tracking.get(key) }),
@@ -544,7 +542,7 @@ export function LiveVisualization({ openaiKey, deepgramKey, miroToken, model, on
         beforeStart={async () => {
           if (autoMiro && !venueBoardId) { reportError('Miro ボードの URL が未確定です。'); return false; }
           if (autoMiro && !canStart) { reportError('自分のセッションを選ぶか、新規セッションを作成してください。'); return false; }
-          if (autoMiro && !import.meta.env.DEV) {
+          if (autoMiro) {
             if (!miroToken) { reportError('Miro アクセストークンが未登録のため、ライブ可視化を開始できません。'); return false; }
             if (!/^[!-~]+$/.test(miroToken)) { reportError('Miro トークンの形式が不正です。空白や全角文字を除いてください。'); return false; }
             try {

@@ -7,7 +7,6 @@ import { Button } from './ui/button';
 export const DICTIONARY_STORAGE_KEY = 'speechflow-dictionary-terms';
 const MAX_ENTRIES = 100;
 const DICTIONARY_API = '/api/dictionary';
-const READING_API = '/api/reading';
 
 export interface StoredEntry {
   term: string;
@@ -102,30 +101,19 @@ async function generateReading(term: string): Promise<string> {
   const userMsg = `次の用語のひらがな読みを返してください：${term}`;
   const localApiKey = typeof window !== 'undefined' ? (localStorage.getItem('speechflow-openai-key') ?? '') : '';
 
-  if (localApiKey) {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${localApiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...completionOptions(selectedTextModel(), 60),
-        messages: [{ role: 'system', content: systemMsg }, { role: 'user', content: userMsg }],
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!res.ok) throw new Error('OpenAI error');
-    const data = await res.json() as { choices: Array<{ message: { content: string } }> };
-    return data.choices[0]?.message?.content?.trim() ?? '';
-  }
-
-  const res = await fetch(READING_API, {
+  if (!localApiKey) return '';
+  const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ term, model: selectedTextModel() }),
+    headers: { 'Authorization': `Bearer ${localApiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...completionOptions(selectedTextModel(), 60),
+      messages: [{ role: 'system', content: systemMsg }, { role: 'user', content: userMsg }],
+    }),
     signal: AbortSignal.timeout(8000),
   });
-  if (!res.ok) throw new Error('reading API error');
-  const data = await res.json() as { reading: string };
-  return data.reading;
+  if (!res.ok) throw new Error('OpenAI error');
+  const data = await res.json() as { choices: Array<{ message: { content: string } }> };
+  return data.choices[0]?.message?.content?.trim() ?? '';
 }
 
 export async function loadDictionaryTerms(): Promise<string[]> {

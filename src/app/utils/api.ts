@@ -61,27 +61,6 @@ export interface FeedbackResponse {
   questions: string[];
 }
 
-async function makeRequest(url: string, options: RequestInit, retryCount = 0): Promise<Response> {
-  try {
-    const response = await fetch(url, {
-      ...options,
-      signal: AbortSignal.timeout(30000),
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-    return response;
-  } catch (error) {
-    if (retryCount < 2 && (
-      error instanceof TypeError && error.message.includes('Failed to fetch') ||
-      error instanceof Error && error.name === 'AbortError'
-    )) {
-      const delay = Math.pow(2, retryCount) * 1000;
-      await new Promise(resolve => setTimeout(resolve, delay));
-      return makeRequest(url, options, retryCount + 1);
-    }
-    throw error;
-  }
-}
-
 const NODE_QUANTITY_LIMITS: Record<string, { facts: number; insights: number }> = {
   low:    { facts: 1, insights: 1 },
   medium: { facts: 3, insights: 1 },
@@ -109,19 +88,8 @@ async function callOpenAI(
   temperature = 0.2
 ): Promise<string> {
   const model = selectedTextModel();
-  if (localApiKey) {
-    return callOpenAIDirect(messages, localApiKey, maxTokens, temperature, model);
-  }
-
-  const response = await fetch('/api/process-text', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature }),
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!response.ok) throw new Error('API_KEY_UNAVAILABLE');
-  const result = await response.json();
-  return result.choices[0].message.content;
+  if (!localApiKey) throw new Error('API_KEY_UNAVAILABLE');
+  return callOpenAIDirect(messages, localApiKey, maxTokens, temperature, model);
 }
 
 const trimPeriod = (text: string) => text.replace(/。$/, '');
@@ -517,32 +485,24 @@ export async function generateFeedback(inputs: string[], textDensity?: string): 
     ? localStorage.getItem('speechflow-openai-key') ?? ''
     : '';
 
-  if (localApiKey) {
-    const systemPrompt = buildFeedbackSystemPrompt(density) + await buildTermsInstruction();
-    const content = await callOpenAI(
-      [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: `以下のRESeARCH Conferenceセッション内容に対して感想と質問を生成してください：\n\n${inputs.join('\n\n')}` },
-      ],
-      localApiKey,
-      800,
-      0.7
-    );
-    let parsed: { comments: string[]; questions: string[] } | undefined;
-    try { parsed = JSON.parse(content); } catch {
-      const m = content.match(/\{[\s\S]*\}/);
-      if (m) try { parsed = JSON.parse(m[0]); } catch { /* ignore */ }
-    }
-    if (parsed?.comments && parsed?.questions) return parsed;
-    throw new Error('Failed to parse feedback response');
+  if (!localApiKey) throw new Error('OpenAI APIキーを設定してください');
+  const systemPrompt = buildFeedbackSystemPrompt(density) + await buildTermsInstruction();
+  const content = await callOpenAI(
+    [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: `以下のRESeARCH Conferenceセッション内容に対して感想と質問を生成してください：\n\n${inputs.join('\n\n')}` },
+    ],
+    localApiKey,
+    800,
+    0.7
+  );
+  let parsed: { comments: string[]; questions: string[] } | undefined;
+  try { parsed = JSON.parse(content); } catch {
+    const m = content.match(/\{[\s\S]*\}/);
+    if (m) try { parsed = JSON.parse(m[0]); } catch { /* ignore */ }
   }
-
-  const response = await makeRequest('/api/generate-feedback', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ inputs, textDensity: density, model: selectedTextModel() }),
-  });
-  return response.json() as Promise<FeedbackResponse>;
+  if (parsed?.comments && parsed?.questions) return parsed;
+  throw new Error('Failed to parse feedback response');
 }
 
 export async function generateFallbackNodes(text: string, existingTopicCount: number): Promise<FlowNode[]> {

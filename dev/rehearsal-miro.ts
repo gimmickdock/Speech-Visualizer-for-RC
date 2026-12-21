@@ -1,8 +1,7 @@
 import type { Plugin } from 'vite';
-import { createMiroHandler } from './miro-live-handler';
+import { onRequest } from '../functions/api/rehearsal-miro';
 
-export function rehearsalMiroPlugin(env: Record<string, string>): Plugin {
-  const handle = createMiroHandler(env.MIRO_ACCESS_TOKEN);
+export function rehearsalMiroPlugin(): Plugin {
   return {
     name: 'rehearsal-miro-local',
     apply: 'serve',
@@ -15,18 +14,21 @@ export function rehearsalMiroPlugin(env: Record<string, string>): Plugin {
           return;
         }
         let body: string | undefined;
-        if (req.method === 'PUT') {
+        if (req.method === 'POST') {
           body = '';
           for await (const chunk of req) {
             body += String(chunk);
-            if (body.length > 48000) {
+            if (body.length > 96000) {
               res.writeHead(413, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({ error: '編集案が大きすぎます。' }));
               return;
             }
           }
         }
-        const response = await handle(new Request(new URL(req.url || '/', 'http://localhost'), { method: req.method, body }));
+        const request = new Request(new URL(req.url || '/', 'http://localhost'), {
+          method: req.method, body, headers: { Authorization: req.headers.authorization ?? '' },
+        });
+        const response = await onRequest({ request });
         res.writeHead(response.status, { 'Content-Type': 'application/json' });
         res.end(await response.text());
       });

@@ -155,8 +155,7 @@ async function findMiroInitialPosition(boardId: string, token: string): Promise<
   return { x: 0, y: 0 };
 }
 
-async function syncNodesToMiro(nodes: FlowNode[], boardId: string, shapeHistory: string[], defaultX = 0, defaultY = 0, useSmartInitial = false, label = 'Miro'): Promise<{ success: boolean; lastShapeId?: string }> {
-  const token = import.meta.env.VITE_MIRO_ACCESS_TOKEN as string | undefined;
+async function syncNodesToMiro(token: string, nodes: FlowNode[], boardId: string, shapeHistory: string[], defaultX = 0, defaultY = 0, useSmartInitial = false, label = 'Miro'): Promise<{ success: boolean; lastShapeId?: string }> {
   if (!token) return { success: false };
 
   // Find the most recent shape that still exists on the board
@@ -682,7 +681,7 @@ export default function App() {
       toast.success('スピーチフローに追加しました');
 
       // メインMiroボードに非同期でシェイプを追加
-      syncNodesToMiro(newNodes, MIRO_BOARD_ID, miroShapeHistoryRef.current, 0, 0, false, 'Miroカード置き場').then(({ success, lastShapeId }) => {
+      syncNodesToMiro(miroToken, newNodes, MIRO_BOARD_ID, miroShapeHistoryRef.current, 0, 0, false, 'Miroカード置き場').then(({ success, lastShapeId }) => {
         if (success && lastShapeId) {
           miroShapeHistoryRef.current = [lastShapeId, ...miroShapeHistoryRef.current].slice(0, 50);
         }
@@ -692,7 +691,7 @@ export default function App() {
       if (venueEnabled) {
         const venueBoardId = extractMiroBoardId(venueUrl);
         if (venueBoardId) {
-          syncNodesToMiro(newNodes, venueBoardId, venueShapeHistoryRef.current, 0, 0, true, 'Miro会場').then(({ success, lastShapeId }) => {
+          syncNodesToMiro(miroToken, newNodes, venueBoardId, venueShapeHistoryRef.current, 0, 0, true, 'Miro会場').then(({ success, lastShapeId }) => {
             if (success && lastShapeId) {
               venueShapeHistoryRef.current = [lastShapeId, ...venueShapeHistoryRef.current].slice(0, 50);
             }

@@ -61,16 +61,20 @@ export function SettingsDialog({
     const key = localOpenaiApiKey.trim();
     const controller = new AbortController();
     setModels([]);
+    if (!key) {
+      setOpenaiStatus('idle');
+      return;
+    }
     setOpenaiStatus('checking');
     const timer = setTimeout(async () => {
       try {
-        const response = await fetch(key ? 'https://api.openai.com/v1/models' : '/api/models', {
-          headers: key ? { Authorization: `Bearer ${key}` } : {},
+        const response = await fetch('https://api.openai.com/v1/models', {
+          headers: { Authorization: `Bearer ${key}` },
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
         });
         if (!response.ok) throw new Error('Model list unavailable');
         const result = await response.json();
-        const ids: string[] = key ? availableModels(result.data) : result.models;
+        const ids: string[] = availableModels(result.data);
         if (!Array.isArray(ids)) throw new Error('Invalid model list');
         if (controller.signal.aborted) return;
         setModels(ids);
@@ -82,7 +86,7 @@ export function SettingsDialog({
       } catch {
         if (!controller.signal.aborted) {
           setOpenaiStatus('invalid');
-          if (key || reload) reportError('OpenAI のモデル一覧を取得できませんでした。', true);
+          reportError('OpenAI のモデル一覧を取得できませんでした。', true);
         }
       }
     }, 450);
@@ -234,7 +238,7 @@ export function SettingsDialog({
                   variant="outline"
                   size="sm"
                   onClick={() => setReload(n => n + 1)}
-                  disabled={openaiStatus === 'checking'}
+                  disabled={!localOpenaiApiKey.trim() || openaiStatus === 'checking'}
                 >
                   接続確認
                 </Button>
@@ -301,7 +305,7 @@ export function SettingsDialog({
             />
           </div>
 
-          {!import.meta.env.DEV && <div className="space-y-2">
+          <div className="space-y-2">
             <div className="flex items-center justify-between">
               <Label htmlFor="miro-token">Miro アクセストークン</Label>
               <div className="flex items-center gap-2">
@@ -315,8 +319,8 @@ export function SettingsDialog({
             <Input id="miro-token" type="password" value={localMiroToken} autoComplete="off"
               onChange={event => setLocalMiroToken(event.target.value)} />
             {miroError && <p role="alert" className="text-xs text-red-700">{miroError}</p>}
-            <p className="text-xs text-muted-foreground">自動Miro描画に使用します。このブラウザに保存されます。共有端末では使用後に空欄にして保存してください。</p>
-          </div>}
+            <p className="text-xs text-muted-foreground">Miroへの手動投稿と自動描画に使用します。このブラウザに保存されます。共有端末では使用後に空欄にして保存してください。</p>
+          </div>
 
           <div className="flex justify-end gap-2 pt-4 border-t">
             <Button variant="outline" onClick={handleCancel}>キャンセル</Button>

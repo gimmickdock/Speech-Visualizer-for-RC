@@ -62,7 +62,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     figmaAssetResolver(),
     findMiroIframePlugin(),
-    rehearsalMiroPlugin(loadEnv(mode, process.cwd(), 'MIRO_')),
+    rehearsalMiroPlugin(),
     miroViewportPlugin(loadEnv(mode, process.cwd(), 'MIRO_').MIRO_REHEARSAL_BOARD_ID),
     // The React and Tailwind plugins are both required for Make, even if
     // Tailwind is not being actively used – do not remove them
